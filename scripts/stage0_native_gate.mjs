@@ -156,7 +156,12 @@ function runNativeGate() {
   const sourceBytes = fs.readFileSync(path.resolve(options.source));
   if (digest(compilerBytes) !== options['compiler-sha256']) fail('Compiler SHA-256 mismatch');
   if (gitBlob(sourceBytes) !== options['source-blob']) fail('Atto seed Git blob SHA mismatch');
-  const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(sourceBytes);
+  let source;
+  try {
+    source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(sourceBytes);
+  } catch {
+    fail('Invalid UTF-8 in pinned Atto source');
+  }
   const base = sourceWithoutMain(source);
   const cases = matrix();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'atto-stage0-'));
