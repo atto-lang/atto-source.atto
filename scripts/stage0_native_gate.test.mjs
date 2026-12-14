@@ -73,3 +73,49 @@ test('wrong source Git blob SHA rejects even with pinned compiler bytes', () => 
     assert.match(r.stderr, /Atto seed Git blob SHA mismatch/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('unknown, malformed and duplicate options fail closed before pin or file access', () => {
+  for (const [args, message] of [
+    [['--quantity-seeed=1'], /Unknown qualification option/],
+    [['--compiler'], /Malformed qualification option/],
+    [['--compiler=/one', '--compiler=/two'], /Duplicate qualification option/],
+    [['--quantity-seed=1', '--quantity-seed=0'], /Duplicate qualification option/],
+    [['--contract-seed='], /Empty qualification option/],
+    [['--quantity-seed=true'], /Qualification profile must be 0 or 1/],
+    [['--contract-seed=2'], /Qualification profile must be 0 or 1/],
+    [['--compiler-source-commit=abc'], /Invalid compiler source commit/],
+    [['--constructor=1'], /Unknown qualification option/],
+  ]) {
+    const r = runGate(args);
+    notVerified(r);
+    assert.match(r.stderr, message);
+  }
+});
+
+test('explicit profile 0 or 1 remains valid and still requires real pins', () => {
+  for (const quantity of ['0', '1']) for (const contract of ['0', '1']) {
+    const r = runGate(['--quantity-seed=' + quantity, '--contract-seed=' + contract]);
+    notVerified(r);
+    assert.match(r.stderr, /Missing --compiler/);
+  }
+});
+
+test('pinned malformed UTF-8 source fails before compiler execution', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'atto-stage0-utf8-test-'));
+  try {
+    const fake = path.join(dir, 'not-a-compiler');
+    const source = path.join(dir, 'seed.atto');
+    const executableBytes = Buffer.from('#!/bin/sh\nexit 0\n');
+    const bad = Buffer.from([0xc0, 0x80]);
+    writeFileSync(fake, executableBytes);
+    writeFileSync(source, bad);
+    const r = runGate([
+      '--compiler=' + fake,
+      '--compiler-sha256=' + sha256(executableBytes),
+      '--source=' + source,
+      '--source-blob=' + blobSha(bad),
+    ]);
+    notVerified(r);
+    assert.match(r.stderr, /UTF-8/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

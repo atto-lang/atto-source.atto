@@ -9,11 +9,30 @@ import { spawnSync } from 'node:child_process';
 const digest = (b, algo = 'sha256') => crypto.createHash(algo).update(b).digest('hex');
 const gitBlob = b => crypto.createHash('sha1').update('blob ' + b.length + '\0').update(b).digest('hex');
 const fail = message => { throw new Error(message); };
-const options = Object.fromEntries(process.argv.slice(2).map(arg => {
-  const m = /^--([a-z0-9-]+)=(.*)$/.exec(arg);
-  if (!m) fail('Bad CLI argument ' + arg);
-  return [m[1], m[2]];
-}));
+// This is an internal qualification harness, not a user-facing Atto CLI.
+// Never silently omit a requested fixture matrix or overwrite a provenance pin.
+const allowedOptions = new Set([
+  'compiler', 'compiler-sha256', 'source', 'source-blob',
+  'compiler-source-commit', 'clang', 'quantity-seed', 'contract-seed',
+]);
+function parseOptions(args) {
+  const parsed = Object.create(null);
+  for (const arg of args) {
+    const m = /^--([a-z0-9-]+)=(.*)$/.exec(arg);
+    if (!m) fail('Malformed qualification option');
+    const [, key, value] = m;
+    if (!allowedOptions.has(key)) fail('Unknown qualification option');
+    if (Object.hasOwn(parsed, key)) fail('Duplicate qualification option: ' + key);
+    if (!value) fail('Empty qualification option: ' + key);
+    if ((key === 'quantity-seed' || key === 'contract-seed') && !/^[01]$/.test(value))
+      fail('Qualification profile must be 0 or 1: ' + key);
+    if (key === 'compiler-source-commit' && !/^[a-f0-9]{40}$/.test(value))
+      fail('Invalid compiler source commit');
+    parsed[key] = value;
+  }
+  return Object.freeze(parsed);
+}
+let options;
 function run(cmd, args, cwd) {
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
   if (r.error) fail(cmd + ': ' + r.error.message);
@@ -137,7 +156,7 @@ function runNativeGate() {
   const sourceBytes = fs.readFileSync(path.resolve(options.source));
   if (digest(compilerBytes) !== options['compiler-sha256']) fail('Compiler SHA-256 mismatch');
   if (gitBlob(sourceBytes) !== options['source-blob']) fail('Atto seed Git blob SHA mismatch');
-  const source = sourceBytes.toString('utf8');
+  const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(sourceBytes);
   const base = sourceWithoutMain(source);
   const cases = matrix();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'atto-stage0-'));
@@ -148,6 +167,7 @@ function runNativeGate() {
     source_sha256: digest(sourceBytes), source_blob: gitBlob(sourceBytes),
     compiler_sha256: digest(compilerBytes),
     compiler_source_commit: options['compiler-source-commit'] || 'UNKNOWN',
+    profiles: { quantity_seed: options['quantity-seed'] === '1', contract_seed: options['contract-seed'] === '1' },
     cases: cases.length, fixtures: []
   };
   try {
@@ -199,6 +219,7 @@ function runNativeGate() {
   }
 }
 try {
+  options = parseOptions(process.argv.slice(2));
   runNativeGate();
 } catch (error) {
   console.error(JSON.stringify({
