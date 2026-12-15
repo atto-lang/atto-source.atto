@@ -1,0 +1,12 @@
+// Stage-0 admission of two already-delimited significant identifier tokens.
+// The caller owns lexing/trivia removal and must reset across non-identifiers.
+// Big-endian byte packing is exact and length-bearing (no prefix matches).
+// 0: no removed pair; -1: E_REMOVED_RT_FAIL, use typed throw! or raise!
+// This is a bootstrap token classifier, not a complete source lexer.
+pub fnc removed_operation_pair(int left_count, int left, int right_count, int right): int {
+    if left_count neq 2 then return 0; fi
+    if left neq 29300 then return 0; fi
+    if right_count neq 4 then return 0; fi
+    if right neq 1717660012 then return 0; fi
+    return -1;
+}
