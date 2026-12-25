@@ -2,6 +2,17 @@
 
 # atto-source.atto — AttoLang self-hosted compiler
 
+## Guest execution requirements
+
+[Atto execution policy](https://github.com/atto-lang/atto-spec/pull/951) requires **full guest AOT** even during development and debugging. OresVM dispatches compiled entries. No Atto interpreter, first-use compilation or fallback is permitted. Reject unsupported paths before emitting executable code.
+
+JIT may only optimize existing compiled paths or instrument authorized side effects such as logs and traces. Sealed images forbid both forms of JIT. Test the same artifact with JIT disabled first. Compare results, errors, application effects and cleanup after enabling and removing optional probes. Qualify guest and process zero-GC separately.
+
+**Dependency linkage and call dispatch are independent.** Static linkage includes a dependency in the image. Dynamic linkage binds an authenticated, ABI-compatible precompiled module before its initializers run. Either can use a fixed call target or select among admitted compiled targets at runtime. For example, a shared library can export one fixed function, and a static executable can use a vtable. Mixed linkage chooses per dependency. Sealed builds require static guest linkage but still permit closed dynamic dispatch. Neither choice authorizes runtime compilation or live rebinding. Only actors may upgrade under the separate generation protocol. See [package linkage](https://github.com/atto-lang/atto-spec/blob/main/language/package-linkage-profiles-v1.md).
+
+Bind each bootstrap stage to its compiler and emitted image. Run that image independently. Seed execution cannot establish self-hosting or full-language coverage.
+
+
 The dedicated repository for a compiler implemented **in AttoLang itself**.
 
 **Status: Stage-0 bounded scalar native guest execution VERIFIED; NOT SELF-HOSTED.** A pinned LLVM compiler snapshot compiled and executed the actual Atto-authored seed and 324 scalar guest checks on a private GitHub runner. No general Atto-written compiler CLI, Stage-1 compiler, Stage-2 recompilation or Stage-3 fixed-point proof exists. See [executed native evidence](docs/STAGE0_NATIVE_EVIDENCE.md).
@@ -14,7 +25,7 @@ Specification and requirements: [atto-spec#70](https://github.com/atto-lang/atto
 - **atto-source.llvm:** native LLVM AOT compiler and possible trusted Stage-0 bootstrap tool.
 - **atto-source.java:** Java/GraalVM reference language implementation and alternative Stage-0 compiler.
 - **atto-source.forge:** independent native C++20 engine; not the Atto-authored self-hosted compiler.
-- **atto-source.cranelift:** independent Cranelift JIT experiment.
+- **atto-source.cranelift:** independent native backend with experimental JIT work.
 
 No runtime/JIT fallback from a non-Atto compiler may be hidden in a release labeled self-hosted. Stage 0 may use an external trusted compiler; subsequent compiler stages must be compiled by the Atto-authored compiler itself.
 
