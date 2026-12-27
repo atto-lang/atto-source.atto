@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PINS = {
   "math": "bc26640a826c8f397702ea2cb96f5102214d5032",
   "hash": "4454065b334952875b52e5c426927b14e68cd37c",
-  "cell": "55a0a3c5a04b825fb597a9c66101ee44d2e584ed"
+  "cell": "0a53733d981a7f9beaf7a3fbbe5a2cc27b1c07c6"
 }
 
 class CoreBootstrapSource(unittest.TestCase):

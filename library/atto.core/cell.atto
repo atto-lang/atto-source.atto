@@ -1,5 +1,5 @@
-// Self-hosted Atto compiler's Cell policy only, not interior mutability.
-// A real Cell<T>/RefCell<T> requires compiler-authorized nonescaping loans.
+// Cell borrow policy: *not* shared mutable storage or RefCell<T>.
+// A predicate result must NEVER be represented as a live borrow capability.
 define module cell as
   pub fnc can_borrow_read(int readers, bool writer_active): bool {
     return readers >= 0 && readers < 65535 && !writer_active;
