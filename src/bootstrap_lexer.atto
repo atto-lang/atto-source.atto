@@ -1,0 +1,68 @@
+// Stage 0 ASCII subset. Offsets count bytes, with a 64 KiB source limit.
+// Feed one byte or -1 for EOF. Caller owns the immutable source and start.
+// 0 skips whitespace, 1/2 continue a name/decimal. Advance one byte.
+// >=256 emits end_exclusive * 256 + kind. Resume idle at end_exclusive,
+// replaying any lookahead. Kind 3 is terminal EOF (encoded separately as 3).
+// Negative diagnostics terminate the scan. Never publish partial output.
+pub fnc seed_byte_kind(int b): int {
+    if b eq -1 then return 3; fi
+    if b < 0 then return -1; fi
+    if b > 127 then return -1; fi
+    if b eq 32 then return 0; fi
+    if b eq 9 then return 0; fi
+    if b eq 10 then return 0; fi
+    if b eq 13 then return 0; fi
+    if b eq 95 then return 1; fi
+    if b > 64 then
+        if b < 91 then return 1; fi
+    fi
+    if b > 96 then
+        if b < 123 then return 1; fi
+    fi
+    if b > 47 then
+        if b < 58 then return 2; fi
+    fi
+    // Single-byte punctuation uses its ASCII value as token kind.
+    if b eq 40 then return b; fi
+    if b eq 41 then return b; fi
+    if b eq 42 then return b; fi
+    if b eq 43 then return b; fi
+    if b eq 44 then return b; fi
+    if b eq 45 then return b; fi
+    if b eq 58 then return b; fi
+    if b eq 59 then return b; fi
+    if b eq 61 then return b; fi
+    if b eq 123 then return b; fi
+    if b eq 125 then return b; fi
+    return -1;
+}
+
+pub fnc seed_lex_step(int start, int cursor, int pending, int b): int {
+    // Validate the entire state before arithmetic, including extreme inputs.
+    if start < 0 then return -2; fi
+    if cursor < start then return -2; fi
+    if cursor > 65536 then return -3; fi
+    if pending < 0 then return -2; fi
+    if pending > 2 then return -2; fi
+    if pending eq 0 then
+        if start neq cursor then return -2; fi
+    fi
+    if pending neq 0 then
+        if start eq cursor then return -2; fi
+    fi
+    if cursor eq 65536 then
+        if b neq -1 then return -3; fi
+    fi
+    val kind: int = seed_byte_kind(b);
+    if kind < 0 then return -1; fi
+    if pending eq 0 then
+        if kind < 4 then return kind; fi
+        return (cursor + 1) * 256 + kind;
+    fi
+    if kind eq 2 then return pending; fi
+    if kind eq 1 then
+        if pending eq 2 then return -4; fi
+        return 1;
+    fi
+    return cursor * 256 + pending;
+}
