@@ -2,6 +2,8 @@
 
 Tracks #54, atto-lang/atto-spec#998 and draft atto-lang/atto-spec#999.
 
+This checklist expands the [visibility parity plan](visibility-parity-wave2.md). Record each case once against the shared conformance suite.
+
 Backend focus: Bootstrap compiler must enforce the same resolved visibility rules.
 
 Audit current parser, resolver, HIR, linker and code generation before modifying implementation. Preserve existing merged spec #9/#68/#99/#102/#108/#277/#311. Private defaults, pub[pkg], pub and export are distinct from lexical internal, foreign external, protected and final. Authenticate package identity; intersect enclosing visibility. Never silently weaken unsupported constructs.
