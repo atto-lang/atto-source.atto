@@ -64,6 +64,10 @@ int main(void) {
     assert(seed_lex_step(0,INT64_MAX,1,-1) == -3);
     assert(seed_lex_step(INT64_MIN,0,1,-1) == -2);
     assert(seed_lex_step(0,INT64_MIN,1,-1) == -2);
+    assert(seed_lex_step(0,1,3,-1) == -2);
+    assert(seed_lex_step(0,1,-1,-1) == -2);
+    assert(seed_lex_step(1,0,1,-1) == -2);
+    assert(seed_lex_step(0,1,INT64_MIN,-1) == -2);
     assert(seed_lex_step(0,0,INT64_MAX,-1) == -2);
     assert(seed_lex_step(0,0,1,-1) == -2);
     assert(seed_lex_step(0,1,0,-1) == -2);
