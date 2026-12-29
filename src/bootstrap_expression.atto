@@ -20,11 +20,11 @@ pub fnc seed_expr_feed(int state, int cursor, int b): int {
     val token: int = seed_lex_step(cursor, cursor, 0, b);
     if token < 0 then return -22; fi
     if token eq 0 then return state; fi
-    if state > 40 then return -23; fi
     if state eq 0 then
         if token neq 2 then return -1; fi
         return b - 47;
     fi
+    if state > 40 then return -23; fi
     if state < 11 then return seed_expr_operator(state, b); fi
     if token neq 2 then return -2; fi
     return 41 + (state - 11) * 10 + (b - 48);
