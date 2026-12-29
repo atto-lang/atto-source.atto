@@ -55,7 +55,8 @@ try {
     const boundary = scalar.indexOf('// Compiler-internal proof decision');
     assert(boundary > 0);
     const program = scalar.slice(0,boundary)+'\n'+source+'\n'+
-        readFileSync('src/bootstrap_expression.atto','utf8');
+        readFileSync('src/bootstrap_expression.atto','utf8')+'\n'+
+        readFileSync('src/bootstrap_precedence.atto','utf8');
     const expressions = [];
     for (let a=0;a<10;a++) for (let b=0;b<10;b++) for (const op of '+-*') {
         const value = op==='+' ? a+b : op==='-' ? a-b : a*b;
@@ -73,6 +74,33 @@ try {
     checks.push(['seed_expr_feed(0, 65536, 49)',-21],['seed_expr_feed(0, 0, -1)',-22],
         ['seed_expr_feed(341, 0, 48)',-20],['seed_expr_finish(341)',-20],
         ['seed_expr_feed(0, 65535, 49)',2],['seed_expr_feed(0, -1, 49)',-20]);
+    const originalCount = checks.length;
+    const extended = [];
+    const packed = v => v < -64 ? -5 : v > 63 ? -6 : 0xb0042 + (v & 127)*256;
+    // Independent precedence oracle over all ordered pairs of operators.
+    for (const a of [0,12,63]) for (const b of [0,2,10]) for (const c of [1,3,11]) {
+        for (const first of '+-*') for (const second of '+-*') {
+            const apply = (x,op,y) => op==='+' ? x+y : op==='-' ? x-y : x*y;
+            const value = second==='*' ? apply(a,first,b*c) : apply(apply(a,first,b),second,c);
+            extended.push([a+first+b+second+c, packed(value)]);
+        }
+    }
+    extended.push(['12 + 3 * 4',packed(24)],['5-2*3*4+9',packed(-10)],
+        ['  00042\t ',packed(42)],['63',packed(63)],['64',-6],['0-64',packed(-64)],
+        ['0-65',-5],['9999-9999',packed(0)],['10000',-31],['9999*2',-32],
+        ['9999+9999-1',-32],['0-9999-9999',-32],['0*9999*9999',packed(0)],
+        ['1 2',-30],['1 + 2 3',-30],['1++2',-30],['+1',-30],['1+',-24],
+        ['',-24],['  ',-24],['1/2',-22],['2a',-30],['42\0',-22],['2**3',-30]);
+    for (const [str,want] of extended) {
+        let state = '0';
+        for (let j=0;j<str.length;j++) {
+            state = 'seed_prec_feed('+state+', '+j+', '+str.charCodeAt(j)+')';
+        }
+        checks.push(['seed_prec_finish('+state+')',want]);
+    }
+    checks.push(['seed_prec_finish(35184372088832)',-20],['seed_prec_finish(1)',-20],
+        ['seed_prec_feed(0, 65536, 48)',-21],['seed_prec_feed(0, 0, -1)',-22],
+        ['seed_prec_feed(-30, 0, 48)',-30],['seed_prec_finish(17592722964480)',-20]);
     for (let i=0;i<checks.length;i+=20) {
         const lines = checks.slice(i,i+20).map(([expr,want],j)=>
             '    if '+expr+' neq '+want+' then return '+(j+1)+'; fi');
@@ -92,5 +120,5 @@ try {
     writeFileSync(control+'.ll',run(compiler,[control+'.atto']));
     run(clang,['-x','ir',control+'.ll','-o',control]);
     assert.equal(spawnSync(control,[],{cwd,timeout:5000}).status,2);
-    console.log(JSON.stringify({cases:vectors.length,expressions:checks.length,source:digest(source),compiler:expectedHash,control:2,self_hosted:false}));
+    console.log(JSON.stringify({cases:vectors.length,expressions:originalCount,extended:checks.length-originalCount,source:digest(source),compiler:expectedHash,control:2,self_hosted:false}));
 } finally { rmSync(cwd,{recursive:true,force:true}); }

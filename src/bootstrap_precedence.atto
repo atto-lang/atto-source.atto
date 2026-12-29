@@ -1,0 +1,82 @@
+// Streaming Stage 0 grammar: decimal (('+' | '-' | '*') decimal)*.
+// Opaque state: three 15-bit fields, high to low: biased sum, biased
+// signed multiplier, decimal+1 (0 absent, bit 14 seals trailing space).
+// Initial state 0 is reserved. Start at cursor 0 and feed consecutive
+// bytes. Only finish at actual EOF. Negative results are sticky errors.
+fnc prec_pack(int total, int factor, int digits): int {
+    if total < -16383 then return -32; fi
+    if total > 16383 then return -32; fi
+    if factor < -16383 then return -32; fi
+    if factor > 16383 then return -32; fi
+    return ((total + 16384) * 32768 + factor + 16384) * 32768 + digits;
+}
+
+fnc prec_valid(int state): int {
+    if state > 35184372088831 then return -20; fi
+    if (state >> 30) eq 0 then return -20; fi
+    if ((state >> 15) rem 32768) eq 0 then return -20; fi
+    if (state rem 32768) eq 16384 then return -20; fi
+    if (state rem 16384) > 10000 then return -20; fi
+    return 0;
+}
+
+fnc prec_digit(int state, int digits, int b): int {
+    if digits > 16384 then return -30; fi
+    if digits eq 0 then return state + b - 47; fi
+    if digits > 1000 then return -31; fi
+    return state + (digits - 1) * 9 + b - 48;
+}
+
+fnc prec_operator(int total, int factor, int digits, int b): int {
+    if digits eq 0 then return -30; fi
+    // The largest product is 16383 * 9999, safe before bounds checking.
+    val term: int = factor * (digits - 1);
+    if term < -16383 then return -32; fi
+    if term > 16383 then return -32; fi
+    if b eq 42 then return prec_pack(total, term, 0); fi
+    if b eq 43 then return prec_pack(total + term, 1, 0); fi
+    if b eq 45 then return prec_pack(total + term, -1, 0); fi
+    return -30;
+}
+
+fnc prec_step(int state, int token, int b): int {
+    val digits: int = state rem 32768;
+    if token eq 0 then
+        if digits eq 0 then return state; fi
+        if digits > 16384 then return state; fi
+        return state + 16384;
+    fi
+    if token eq 2 then return prec_digit(state, digits, b); fi
+    return prec_operator((state >> 30) - 16384, ((state >> 15) rem 32768) - 16384, digits rem 16384, b);
+}
+
+pub fnc seed_prec_feed(int state, int cursor, int b): int {
+    if state < 0 then return state; fi
+    if cursor < 0 then return -20; fi
+    if cursor > 65535 then return -21; fi
+    if b eq -1 then return -22; fi
+    val token: int = seed_lex_step(cursor, cursor, 0, b);
+    if token < 0 then return -22; fi
+    if state eq 0 then return prec_step(prec_pack(0, 1, 0), token, b); fi
+    if prec_valid(state) neq 0 then return -20; fi
+    return prec_step(state, token, b);
+}
+
+pub fnc seed_prec_finish(int state): int {
+    if state < 0 then return state; fi
+    if state eq 0 then return -24; fi
+    if prec_valid(state) neq 0 then return -20; fi
+    val digits: int = state rem 16384;
+    if digits eq 0 then return -24; fi
+    val total: int = (state >> 30) - 16384;
+    val factor: int = ((state >> 15) rem 32768) - 16384;
+    val term: int = factor * (digits - 1);
+    if term < -16383 then return -32; fi
+    if term > 16383 then return -32; fi
+    val result: int = total + term;
+    if result < -16383 then return -32; fi
+    if result > 16383 then return -32; fi
+    if result < -64 then return -5; fi
+    if result > 63 then return -6; fi
+    return 66 + signed_leb128_byte(result) * 256 + 11 * 65536;
+}
