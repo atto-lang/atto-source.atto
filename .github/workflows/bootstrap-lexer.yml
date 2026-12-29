@@ -1,0 +1,17 @@
+name: Bootstrap lexer host projection
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  lexer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tests/bootstrap_lexer.sh
+      - run: node --test tests/scalar_seed_wasm.test.mjs
