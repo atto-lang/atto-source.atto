@@ -1,0 +1,54 @@
+// Stage 0 stream grammar: ws digit ws ('+' | '-' | '*') ws digit ws EOF.
+// The caller owns the cursor, never feeds EOF as data and stops on error.
+// State 0 starts a stream. 1..10 hold lhs+1. 11..40 hold operator and
+// lhs. 41..340 hold operator, lhs and rhs. No state is executable output.
+fnc seed_expr_operator(int state, int b): int {
+    if b eq 43 then return state + 10; fi
+    if b eq 45 then return state + 20; fi
+    if b eq 42 then return state + 30; fi
+    return -3;
+}
+
+pub fnc seed_expr_feed(int state, int cursor, int b): int {
+    if state < 0 then return state; fi
+    if state > 340 then return -20; fi
+    if cursor < 0 then return -20; fi
+    if cursor > 65535 then return -21; fi
+    if b eq -1 then return -22; fi
+    // This grammar permits only one-byte tokens. A second digit is
+    // rejected by the operator or trailing-input check.
+    val token: int = seed_lex_step(cursor, cursor, 0, b);
+    if token < 0 then return -22; fi
+    if token eq 0 then return state; fi
+    if state > 40 then return -23; fi
+    if state eq 0 then
+        if token neq 2 then return -1; fi
+        return b - 47;
+    fi
+    if state < 11 then return seed_expr_operator(state, b); fi
+    if token neq 2 then return -2; fi
+    return 41 + (state - 11) * 10 + (b - 48);
+}
+
+// Decode the two decimal digits without a general division dependency.
+fnc seed_expr_emit(int pair, int op): int {
+    if pair < 10 then return compile_ascii_triplet(48, op, 48 + pair); fi
+    if pair < 20 then return compile_ascii_triplet(49, op, 38 + pair); fi
+    if pair < 30 then return compile_ascii_triplet(50, op, 28 + pair); fi
+    if pair < 40 then return compile_ascii_triplet(51, op, 18 + pair); fi
+    if pair < 50 then return compile_ascii_triplet(52, op, 8 + pair); fi
+    if pair < 60 then return compile_ascii_triplet(53, op, pair - 2); fi
+    if pair < 70 then return compile_ascii_triplet(54, op, pair - 12); fi
+    if pair < 80 then return compile_ascii_triplet(55, op, pair - 22); fi
+    if pair < 90 then return compile_ascii_triplet(56, op, pair - 32); fi
+    return compile_ascii_triplet(57, op, pair - 42);
+}
+
+pub fnc seed_expr_finish(int state): int {
+    if state < 0 then return state; fi
+    if state > 340 then return -20; fi
+    if state < 41 then return -24; fi
+    if state < 141 then return seed_expr_emit(state - 41, 43); fi
+    if state < 241 then return seed_expr_emit(state - 141, 45); fi
+    return seed_expr_emit(state - 241, 42);
+}

@@ -50,11 +50,47 @@ try {
         run(base,[]);
         console.log(JSON.stringify({i,count:cases.length,input:digest(input),ir:digest(ir),exe:digest(readFileSync(base))}));
     }
+    // Link only the scalar fragment prefix. The seed has its own main.
+    const scalar = readFileSync('src/scalar_codegen.atto','utf8');
+    const boundary = scalar.indexOf('// Compiler-internal proof decision');
+    assert(boundary > 0);
+    const program = scalar.slice(0,boundary)+'\n'+source+'\n'+
+        readFileSync('src/bootstrap_expression.atto','utf8');
+    const expressions = [];
+    for (let a=0;a<10;a++) for (let b=0;b<10;b++) for (const op of '+-*') {
+        const value = op==='+' ? a+b : op==='-' ? a-b : a*b;
+        expressions.push([a+op+b,value>63 ? -6 : 0xb0042 + (value & 127)*256]);
+    }
+    expressions.push([' 6 * 7\n',731714],['',-24],['1',-24],['1+',-24],['12+3',-3],
+        ['2+34',-23],['1+2+',-23],['a+2',-1],['2+a',-2],['6/2',-22],['6*7\0',-22]);
+    const checks = expressions.map(([str,want])=>{
+        let state = '0';
+        for (let j=0;j<str.length;j++) {
+            state = 'seed_expr_feed('+state+', '+j+', '+str.charCodeAt(j)+')';
+        }
+        return ['seed_expr_finish('+state+')',want];
+    });
+    checks.push(['seed_expr_feed(0, 65536, 49)',-21],['seed_expr_feed(0, 0, -1)',-22],
+        ['seed_expr_feed(341, 0, 48)',-20],['seed_expr_finish(341)',-20],
+        ['seed_expr_feed(0, 65535, 49)',2],['seed_expr_feed(0, -1, 49)',-20]);
+    for (let i=0;i<checks.length;i+=20) {
+        const lines = checks.slice(i,i+20).map(([expr,want],j)=>
+            '    if '+expr+' neq '+want+' then return '+(j+1)+'; fi');
+        const input = program+'\npub fnc main(): int {\n'+lines.join('\n')+'\n    return 0;\n}\n';
+        const base = join(cwd,'expression'+i);
+        writeFileSync(base+'.atto',input);
+        const ir = run(compiler,[base+'.atto']);
+        assert.match(ir,/define .*@main\(/);
+        writeFileSync(base+'.ll',ir);
+        run(clang,['-x','ir',base+'.ll','-o',base]);
+        run(base,[]);
+        console.log(JSON.stringify({expression:i,count:lines.length,input:digest(input),ir:digest(ir),exe:digest(readFileSync(base))}));
+    }
     // A compiler or linker that always returns a successful guest must fail.
     const control = join(cwd,'control');
     writeFileSync(control+'.atto',source+'\npub fnc main(): int { return seed_lex_step(0, 0, 0, 54); }\n');
     writeFileSync(control+'.ll',run(compiler,[control+'.atto']));
     run(clang,['-x','ir',control+'.ll','-o',control]);
     assert.equal(spawnSync(control,[],{cwd,timeout:5000}).status,2);
-    console.log(JSON.stringify({cases:vectors.length,source:digest(source),compiler:expectedHash,control:2,self_hosted:false}));
+    console.log(JSON.stringify({cases:vectors.length,expressions:checks.length,source:digest(source),compiler:expectedHash,control:2,self_hosted:false}));
 } finally { rmSync(cwd,{recursive:true,force:true}); }
