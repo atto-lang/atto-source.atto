@@ -12,16 +12,6 @@ pub fnc seed_byte_kind(int b): int {
     if b eq 9 then return 0; fi
     if b eq 10 then return 0; fi
     if b eq 13 then return 0; fi
-    if b eq 95 then return 1; fi
-    if b > 64 then
-        if b < 91 then return 1; fi
-    fi
-    if b > 96 then
-        if b < 123 then return 1; fi
-    fi
-    if b > 47 then
-        if b < 58 then return 2; fi
-    fi
     // Single-byte punctuation uses its ASCII value as token kind.
     if b eq 40 then return b; fi
     if b eq 41 then return b; fi
@@ -34,7 +24,32 @@ pub fnc seed_byte_kind(int b): int {
     if b eq 61 then return b; fi
     if b eq 123 then return b; fi
     if b eq 125 then return b; fi
+    // Punctuation above takes priority over these ordered ASCII ranges.
+    if b eq 95 then return 1; fi
+    if b < 48 then return -1; fi
+    if b < 58 then return 2; fi
+    if b < 65 then return -1; fi
+    if b < 91 then return 1; fi
+    if b < 97 then return -1; fi
+    if b < 123 then return 1; fi
     return -1;
+}
+
+// Keep structured branches below the Stage 0 frontend limit.
+// Called only after validating offsets and pending state.
+fnc seed_lex_validated(int cursor, int pending, int b): int {
+    val kind: int = seed_byte_kind(b);
+    if kind < 0 then return -1; fi
+    if pending eq 0 then
+        if kind < 4 then return kind; fi
+        return (cursor + 1) * 256 + kind;
+    fi
+    if kind eq 2 then return pending; fi
+    if kind eq 1 then
+        if pending eq 2 then return -4; fi
+        return 1;
+    fi
+    return cursor * 256 + pending;
 }
 
 pub fnc seed_lex_step(int start, int cursor, int pending, int b): int {
@@ -53,16 +68,5 @@ pub fnc seed_lex_step(int start, int cursor, int pending, int b): int {
     if cursor eq 65536 then
         if b neq -1 then return -3; fi
     fi
-    val kind: int = seed_byte_kind(b);
-    if kind < 0 then return -1; fi
-    if pending eq 0 then
-        if kind < 4 then return kind; fi
-        return (cursor + 1) * 256 + kind;
-    fi
-    if kind eq 2 then return pending; fi
-    if kind eq 1 then
-        if pending eq 2 then return -4; fi
-        return 1;
-    fi
-    return cursor * 256 + pending;
+    return seed_lex_validated(cursor, pending, b);
 }
