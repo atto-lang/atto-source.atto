@@ -4,7 +4,8 @@
 #include <string.h>
 #include <setjmp.h>
 
-extern int emit_program(int64_t);
+extern int publish_module(void);
+extern int64_t seed_emit_llvm(int64_t,int64_t,int64_t,int64_t);
 extern int64_t seed_infix_power(int64_t);
 extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
@@ -211,6 +212,53 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
     return v;
 }
 
+enum EmitEvent {
+    PRELUDE, BEGIN_FN, ARGUMENT, BODY, CONSTANT, PLUS, MINUS, TIMES,
+    BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY
+};
+
+static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
+    if(seed_emit_llvm(op,a,b,c)!=0) fail_at(p,p->tok,-56);
+}
+
+// Each function owns one contiguous postorder slice, ending at its
+// result. Parameters use v0..v7. Local names alias their initializer's
+// existing SSA value, so referencing one twice never repeats a call.
+static void lower_module(Program *p) {
+    static int ref[NODES];
+    int cursor=0;
+    emit(p,PRELUDE,0,0,0);
+    for(int id=0;id<p->nf;id++) {
+        const Function *f=&p->fn[id];
+        emit(p,BEGIN_FN,id,0,0);
+        for(int j=0;j<f->arity;j++) emit(p,ARGUMENT,j,j,0);
+        emit(p,BODY,0,0,0);
+        for(;cursor<=f->result;cursor++) {
+            const Expr *e=&p->nodes[cursor];
+            int dst=ref[cursor]=ARGS+cursor;
+            switch(e->op) {
+            case LITERAL: emit(p,CONSTANT,dst,e->value,0); break;
+            case NAME:
+                ref[cursor]=e->slot<f->arity ? e->slot : ref[f->init[e->slot]];
+                break;
+            case NEGATE: emit(p,MINUS,dst,-1,ref[e->left]); break;
+            case ADD: case SUB: case MUL:
+                emit(p,e->op==ADD?PLUS:e->op==SUB?MINUS:TIMES,
+                     dst,ref[e->left],ref[e->right]);
+                break;
+            case CALL:
+                emit(p,BEGIN_CALL,dst,e->slot,0);
+                for(int j=0;j<e->argc;j++) emit(p,ARGUMENT,ref[e->args[j]],j,0);
+                emit(p,END_CALL,0,0,0);
+                break;
+            }
+        }
+        emit(p,RETURN_VALUE,ref[f->result],0,0);
+    }
+    emit(p,ENTRY,p->entry,0,0);
+    if(publish_module()!=0) fail_at(p,p->tok,-56);
+}
+
 static int program(Source src,int sleb) {
     static Program arena;
     Program *p=&arena;
@@ -233,6 +281,6 @@ static int program(Source src,int sleb) {
             value=seed_sleb_tail(value);
         }
         if(fwrite(bytes,1,len,stdout)!=len) return EXIT_FAILURE;
-    } else if(emit_program(value)!=0) return EXIT_FAILURE;
+    } else lower_module(p);
     return fflush(stdout)==0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

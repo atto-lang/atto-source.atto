@@ -6,8 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
-extern int64_t seed_emit_llvm(int64_t);
-static char buffer[512];
+
+static char buffer[2 * 1024 * 1024];
 static size_t length;
 static int pending, failed;
 
@@ -36,9 +36,7 @@ int64_t ores_string_print(int64_t handle,int64_t newline) {
     if (newline) buffer[length++]='\n';
     return 0;
 }
-int emit_program(int64_t value) {
-    length=0;
-    pending=failed=0;
-    if (seed_emit_llvm(value)!=0 || failed || pending || !length) return -1;
+int publish_module(void) {
+    if (failed || pending || !length) return -1;
     return fwrite(buffer,1,length,stdout)==length ? 0 : -1;
 }

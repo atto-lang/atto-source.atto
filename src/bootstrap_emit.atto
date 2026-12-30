@@ -1,9 +1,110 @@
-// LLVM IR for a closed, successfully evaluated integer program.
-// Only the signed value varies. No user text enters LLVM identifiers.
-pub fnc seed_emit_llvm(int value): int {
-    stdio.println("define i64 @atto_entry() {");
-    stdio.print("  ret i64 ");
+// The adapter walks the typed arena in definition order. Only integer
+// operands cross this boundary. No source spelling enters the IR.
+fnc ir_prelude(): int {
+    stdio.println("declare void @llvm.trap()");
+    stdio.println("declare {i64,i1} @llvm.sadd.with.overflow.i64(i64,i64)");
+    stdio.println("declare {i64,i1} @llvm.ssub.with.overflow.i64(i64,i64)");
+    stdio.println("declare {i64,i1} @llvm.smul.with.overflow.i64(i64,i64)");
+    stdio.println("define internal i64 @checked({i64,i1} %pair) {");
+    stdio.println("  %bad = extractvalue {i64,i1} %pair, 1");
+    stdio.println("  br i1 %bad, label %fail, label %ok");
+    stdio.println("fail:");
+    stdio.println("  call void @llvm.trap()");
+    stdio.println("  unreachable");
+    stdio.println("ok:");
+    stdio.println("  %value = extractvalue {i64,i1} %pair, 0");
+    stdio.println("  ret i64 %value");
+    stdio.println("}");
+    return 0;
+}
+
+fnc ir_begin(int id): int {
+    stdio.print("define internal i64 @f");
+    stdio.print(id);
+    stdio.print("(");
+    return 0;
+}
+
+fnc ir_arg(int id, int position): int {
+    if position neq 0 then
+        stdio.print(", ");
+    fi
+    stdio.print("i64 %v");
+    stdio.print(id);
+    return 0;
+}
+
+fnc ir_body(): int {
+    stdio.println(") {");
+    return 0;
+}
+
+fnc ir_literal(int id, int value): int {
+    stdio.print("  %v");
+    stdio.print(id);
+    stdio.print(" = add i64 0, ");
     stdio.println(value);
+    return 0;
+}
+
+fnc ir_arithmetic(int op, int id, int lhs, int rhs): int {
+    stdio.print("  %p");
+    stdio.print(id);
+    stdio.print(" = call {i64,i1} @llvm.");
+    if op eq 5 then
+        stdio.print("sadd");
+    fi
+    if op eq 6 then
+        stdio.print("ssub");
+    fi
+    if op eq 7 then
+        stdio.print("smul");
+    fi
+    stdio.print(".with.overflow.i64(i64 ");
+    if lhs eq -1 then
+        stdio.print("0");
+    else
+        stdio.print("%v");
+        stdio.print(lhs);
+    fi
+    stdio.print(", i64 %v");
+    stdio.print(rhs);
+    stdio.println(")");
+    stdio.print("  %v");
+    stdio.print(id);
+    stdio.print(" = call i64 @checked({i64,i1} %p");
+    stdio.print(id);
+    stdio.println(")");
+    return 0;
+}
+
+fnc ir_call(int id, int callee): int {
+    stdio.print("  %v");
+    stdio.print(id);
+    stdio.print(" = call i64 @f");
+    stdio.print(callee);
+    stdio.print("(");
+    return 0;
+}
+
+fnc ir_close_call(): int {
+    stdio.println(")");
+    return 0;
+}
+
+fnc ir_return(int id): int {
+    stdio.print("  ret i64 %v");
+    stdio.println(id);
+    stdio.println("}");
+    return 0;
+}
+
+fnc ir_entry(int id): int {
+    stdio.println("define i64 @atto_entry() {");
+    stdio.print("  %r = call i64 @f");
+    stdio.print(id);
+    stdio.println("()");
+    stdio.println("  ret i64 %r");
     stdio.println("}");
     stdio.println("define i32 @main() {");
     stdio.println("  %v = call i64 @atto_entry()");
@@ -13,8 +114,24 @@ pub fnc seed_emit_llvm(int value): int {
     return 0;
 }
 
-// Stage 0 requires a synchronous root for modules using stdio.
-// The bootstrap build retains only the emitter and its dependencies.
+// See enum EmitEvent in bootstrap/program.h.
+pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
+    if op eq 0 then return ir_prelude(); fi
+    if op eq 1 then return ir_begin(a); fi
+    if op eq 2 then return ir_arg(a, b); fi
+    if op eq 3 then return ir_body(); fi
+    if op eq 4 then return ir_literal(a, b); fi
+    if op eq 5 then return ir_arithmetic(op, a, b, c); fi
+    if op eq 6 then return ir_arithmetic(op, a, b, c); fi
+    if op eq 7 then return ir_arithmetic(op, a, b, c); fi
+    if op eq 8 then return ir_call(a, b); fi
+    if op eq 9 then return ir_close_call(); fi
+    if op eq 10 then return ir_return(a); fi
+    if op eq 11 then return ir_entry(a); fi
+    return -1;
+}
+
+// Synchronous root required by Stage 0 stdio. Removed before linking.
 pub fnc main(): int {
-    return seed_emit_llvm(42);
+    return seed_emit_llvm(0, 0, 0, 0);
 }

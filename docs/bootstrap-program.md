@@ -21,7 +21,12 @@ branches, assignments or implicit conversions. Function names must be unique.
 A local binding hides a same-named function. Calls are checked for existence
 and arity even in unused helpers. Executed recursion is rejected.
 
-The adapter folds the closed program with checked signed 64-bit operations.
+The adapter evaluates the closed program with checked signed 64-bit operations
+before emission to reject invalid input. The --program backend independently
+walks the AST in postorder. Each function gets an internal LLVM definition,
+with parameters and local aliases in SSA form. Calls use the resolved function
+index. Add, subtract, multiply and negation use signed overflow intrinsics and
+trap on overflow. The evaluated value is used only for --sleb output.
 The generated LLVM atto_entry returns the full result. The operating system
 entry truncates it to i32, of which POSIX exit status exposes eight bits.
 The --sleb mode writes only the canonical signed LEB128 bytes of the result.
@@ -46,11 +51,11 @@ LEB128 group encoding. The temporary C adapter owns the Pratt parser, typed
 integer arena, scopes, checked evaluator and buffers. This
 does not qualify a self-hosted frontend or general LLVM code generator.
 
-The --program LLVM template is authored in src/bootstrap_emit.atto.
+The --program LLVM emitter is authored in src/bootstrap_emit.atto.
 The pinned frontend requires a synchronous main for stdio. LLVM opt-15
 internalizes other definitions and removes the unused root before linking.
 Set OPT to the matching LLVM opt binary if necessary. The single-use C
 output adapter implements only literal, integer formatting and immediate
-print operations. It buffers at most 512 bytes before publishing. It is
-unsuitable for escaping string handles or concurrent output. The original
+print operations. It buffers at most 2 MiB before publishing. It is
+unsuitable for escaping string handles or concurrent output. Output failure has code -56. The original
 no-flag mode continues to use the older C wrapper.
