@@ -5,6 +5,8 @@
 #include <setjmp.h>
 
 extern int64_t seed_binding_mode(int64_t,int64_t);
+extern int64_t seed_binary_type(int64_t,int64_t,int64_t);
+extern int64_t seed_arm_type(int64_t,int64_t,int64_t);
 extern int publish_module(void);
 extern int64_t seed_emit_llvm(int64_t,int64_t,int64_t,int64_t);
 extern int64_t seed_infix_power(int64_t);
@@ -12,8 +14,10 @@ extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
 
 enum { FUNCTIONS=64, SLOTS=64, ARGS=8, NODES=8192, DEPTH=96, WORK=100000 };
-typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, CALL } Op;
-typedef enum { I64 } Type;
+typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE } Op;
+typedef enum { INFER, I64, BOOL } Type;
+enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
+       IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K };
 typedef struct {
     Op op;
     Type type;
@@ -24,6 +28,8 @@ typedef struct {
 typedef struct {
     Token name, names[SLOTS];
     int arity, count, init[SLOTS], mode[SLOTS], result;
+    Type types[SLOTS], returns;
+    int previous[SLOTS];
     int visiting;
 } Function;
 typedef struct {
@@ -47,6 +53,11 @@ static int same(Program *p, Token a, Token b) {
 static void advance(Program *p) {
     Token t=next_token(p->src,&p->cursor,1);
     if(t.kind<0) fail_at(p,t,t.kind);
+    if((t.kind=='<' || t.kind=='>' || t.kind=='=') &&
+       p->cursor<p->src.length && p->src.bytes[p->cursor]=='=') {
+        t.kind=t.kind=='<' ? LE_K : t.kind=='>' ? GE_K : EQ_K;
+        t.end=++p->cursor;
+    }
     p->tok=t;
 }
 static Token take(Program *p,int k) {
@@ -57,7 +68,7 @@ static Token take(Program *p,int k) {
 }
 static int node(Program *p, Expr e) {
     if(p->used==NODES) fail_at(p,e.at,-50);
-    e.type=I64;
+    if(!e.type) e.type=I64;
     p->nodes[p->used]=e;
     return p->used++;
 }
@@ -68,6 +79,7 @@ static int lookup(Program *p,Function *f,Token t) {
 static void bind_slot(Program *p,Function *f,Token t,int init,int mode) {
     if(f->count==SLOTS) fail_at(p,t,-50);
     if(init<0 && lookup(p,f,t)>=0) fail_at(p,t,-51);
+    f->previous[f->count]=-1;
     f->mode[f->count]=mode;
     f->names[f->count]=t;
     f->init[f->count++]=init;
@@ -88,7 +100,22 @@ static int expression(Program *p,Function *f,int min,int depth) {
     if(depth>DEPTH) fail_at(p,t,-50);
     int lhs;
     if(t.kind==2) lhs=literal(p,0);
-    else if(t.kind=='(') {
+    else if(t.kind==TRUE_K || t.kind==FALSE_K) {
+        advance(p);
+        lhs=node(p,(Expr){.op=LITERAL,.at=t,.type=BOOL,.value=t.kind==TRUE_K});
+    } else if(t.kind==IF_K || t.kind==IFNOT_K || t.kind==UNLESS_K) {
+        advance(p);
+        int cond=expression(p,f,1,depth+1);
+        take(p,THEN_K);
+        int start=node(p,(Expr){.op=BRANCH,.at=t,.left=cond});
+        int yes=expression(p,f,1,depth+1);
+        take(p,ELSE_K);
+        int mid=node(p,(Expr){.op=ALTERNATE,.at=t});
+        int no=expression(p,f,1,depth+1);
+        take(p,FI_K);
+        lhs=node(p,(Expr){.op=CHOOSE,.at=t,.left=yes,.right=no,.slot=cond});
+        p->nodes[start].slot=p->nodes[mid].slot=lhs;
+    } else if(t.kind=='(') {
         advance(p);
         lhs=expression(p,f,1,depth+1);
         take(p,')');
@@ -97,7 +124,7 @@ static int expression(Program *p,Function *f,int min,int depth) {
         if(t.kind=='-' && p->tok.kind==2) lhs=literal(p,1);
         else {
             lhs=expression(p,f,30,depth+1);
-            if(t.kind=='-') lhs=node(p,(Expr){.op=NEGATE,.at=t,.left=lhs});
+            lhs=node(p,(Expr){.op=t.kind=='-'?NEGATE:POSITIVE,.at=t,.left=lhs});
         }
     } else if(t.kind==1) {
         advance(p);
@@ -125,34 +152,37 @@ static int expression(Program *p,Function *f,int min,int depth) {
         if(power<min) return lhs;
         advance(p);
         int rhs=expression(p,f,power+1,depth+1);
-        lhs=node(p,(Expr){.op=t.kind=='+'?ADD:t.kind=='-'?SUB:MUL,.at=t,.left=lhs,.right=rhs});
+        lhs=node(p,(Expr){.op=power<10?COMPARE:t.kind=='+'?ADD:t.kind=='-'?SUB:MUL,.at=t,.left=lhs,.right=rhs});
     }
 }
 
 enum LocalToken { INT_TYPE=131, FIXED=133, LET, VAL, MUT, AS, SET };
 
+static Type scalar_type(Program *p) {
+    if(p->tok.kind==BOOL_TYPE) { advance(p); return BOOL; }
+    take(p,INT_TYPE);
+    return I64;
+}
+
 static void local_statement(Program *p, Function *f) {
     int kw=p->tok.kind;
     advance(p);
-    int typed=kw==INT_TYPE;
+    Type typed=kw==INT_TYPE ? I64 : kw==BOOL_TYPE ? BOOL : INFER;
     if(!typed && kw!=SET) {
         if(p->tok.kind==MUT) {
             Token mut=take(p,MUT);
             if(kw==VAL)
                 fprintf(stderr,"{\"warning\":\"redundant_mut\",\"start\":%zu,\"end\":%zu}\n",mut.start,mut.end);
         }
-        if(p->tok.kind==INT_TYPE) {
-            typed=1;
-            advance(p);
-        }
+        if(p->tok.kind==INT_TYPE || p->tok.kind==BOOL_TYPE) typed=scalar_type(p);
     }
     Token name=take(p,1);
     if(!typed && kw!=SET && (p->tok.kind==':' || p->tok.kind==AS)) {
         advance(p);
-        take(p,INT_TYPE);
+        typed=scalar_type(p);
     }
     int old=lookup(p,f,name);
-    int mode=(int)seed_binding_mode(kw,old<0 ? 0 : f->mode[old]);
+    int mode=(int)seed_binding_mode(kw==BOOL_TYPE?INT_TYPE:kw,old<0 ? 0 : f->mode[old]);
     if(mode<0) fail_at(p,name,mode);
     take(p,'=');
     // Parse against the previous environment. Both shadowing and explicit
@@ -160,6 +190,8 @@ static void local_statement(Program *p, Function *f) {
     int init=expression(p,f,1,0);
     take(p,';');
     bind_slot(p,f,name,init,mode);
+    f->types[f->count-1]=typed;
+    if(kw==SET) f->previous[f->count-1]=old;
 }
 
 static void declaration(Program *p) {
@@ -177,16 +209,18 @@ static void declaration(Program *p) {
     take(p,'(');
     if(p->tok.kind!=')') for(;;) {
         if(f->count==ARGS) fail_at(p,p->tok,-50);
-        take(p,131);
+        f->types[f->count]=scalar_type(p);
         bind_slot(p,f,take(p,1),-1,1);
         if(p->tok.kind!=',') break;
         advance(p);
     }
     f->arity=f->count;
     if(f->name.kind==130 && f->arity) fail_at(p,f->name,-54);
-    take(p,')'); take(p,':'); take(p,131); take(p,'{');
+    take(p,')'); take(p,':'); f->returns=scalar_type(p);
+    if(f->name.kind==130 && f->returns!=I64) fail_at(p,f->name,-58);
+    take(p,'{');
     while(p->tok.kind==FIXED || p->tok.kind==LET || p->tok.kind==VAL ||
-          p->tok.kind=='@' || p->tok.kind==INT_TYPE || p->tok.kind==SET)
+          p->tok.kind==BOOL_TYPE || p->tok.kind=='@' || p->tok.kind==INT_TYPE || p->tok.kind==SET)
         local_statement(p,f);
     take(p,132);
     f->result=expression(p,f,1,0);
@@ -205,6 +239,49 @@ static void resolve_calls(Program *p) {
         e->slot=j;
     }
 }
+// Independent of evaluation: visit every expression, including both
+// conditional arms and unused functions. All signatures are now resolved.
+static void check_types(Program *p) {
+    Expr *n=p->nodes;
+    int cursor=0;
+    for(int id=0;id<p->nf;id++) {
+        Function *f=&p->fn[id];
+        for(int j=f->arity;j<=f->count;j++) {
+            int root=j==f->count ? f->result : f->init[j];
+            for(;cursor<=root;cursor++) {
+                Expr *e=&n[cursor];
+                int type=e->type;
+                switch(e->op) {
+                case NAME: type=f->types[e->slot]; break;
+                case NEGATE: case POSITIVE:
+                    if(n[e->left].type!=I64) fail_at(p,e->at,-58);
+                    break;
+                case ADD: case SUB: case MUL: case COMPARE:
+                    type=(int)seed_binary_type(e->at.kind,n[e->left].type,n[e->right].type);
+                    break;
+                case CHOOSE:
+                    type=(int)seed_arm_type(n[e->slot].type,n[e->left].type,n[e->right].type);
+                    break;
+                case CALL: {
+                    Function *callee=&p->fn[e->slot];
+                    for(int k=0;k<e->argc;k++)
+                        if(n[e->args[k]].type!=callee->types[k]) fail_at(p,e->at,-58);
+                    type=callee->returns;
+                    break;
+                }
+                case LITERAL: case BRANCH: case ALTERNATE: break;
+                }
+                if(type!=I64 && type!=BOOL) fail_at(p,e->at,-58);
+                e->type=(Type)type;
+            }
+            Type want=j==f->count ? f->returns : f->types[j];
+            if(j<f->count && f->previous[j]>=0) want=f->types[f->previous[j]];
+            if(want && want!=n[root].type) fail_at(p,n[root].at,-58);
+            if(j<f->count) f->types[j]=n[root].type;
+        }
+    }
+}
+
 static int64_t invoke(Program *,int,int64_t *,int);
 static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
     const Expr *e=&p->nodes[index];
@@ -216,12 +293,29 @@ static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
         for(int i=0;i<e->argc;i++) args[i]=evaluate(p,e->args[i],slots,depth+1);
         return invoke(p,e->slot,args,depth+1);
     }
+    if(e->op==CHOOSE) {
+        int yes=evaluate(p,e->slot,slots,depth+1)!=0;
+        if(e->at.kind!=IF_K) yes=!yes;
+        return evaluate(p,yes?e->left:e->right,slots,depth+1);
+    }
     int64_t a=evaluate(p,e->left,slots,depth+1), v;
+    if(e->op==POSITIVE) return a;
     if(e->op==NEGATE) {
         if(a==INT64_MIN) fail_at(p,e->at,-52);
         return -a;
     }
     int64_t b=evaluate(p,e->right,slots,depth+1);
+    if(e->op==COMPARE) {
+        switch(e->at.kind) {
+        case EQ_K: return a==b;
+        case NE_K: return a!=b;
+        case '<': return a<b;
+        case '>': return a>b;
+        case LE_K: return a<=b;
+        case GE_K: return a>=b;
+        default: fail_at(p,e->at,-58);
+        }
+    }
     int overflow=e->op==ADD ? __builtin_add_overflow(a,b,&v) :
                  e->op==SUB ? __builtin_sub_overflow(a,b,&v) :
                               __builtin_mul_overflow(a,b,&v);
@@ -242,7 +336,8 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
 
 enum EmitEvent {
     PRELUDE, BEGIN_FN, ARGUMENT, BODY, CONSTANT, PLUS, MINUS, TIMES,
-    BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY
+    BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY, CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE,
+    CMP_GE, IF_START, IF_ELSE, IF_JOIN
 };
 
 static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
@@ -269,6 +364,16 @@ static void lower_module(Program *p) {
             case NAME:
                 ref[cursor]=e->slot<f->arity ? e->slot : ref[f->init[e->slot]];
                 break;
+            case POSITIVE: ref[cursor]=ref[e->left]; break;
+            case COMPARE: {
+                int k=e->at.kind;
+                emit(p,k==EQ_K?CMP_EQ:k==NE_K?CMP_NE:k=='<'?CMP_LT:k=='>'?CMP_GT:
+                     k==LE_K?CMP_LE:CMP_GE,dst,ref[e->left],ref[e->right]);
+                break;
+            }
+            case BRANCH: emit(p,IF_START,ARGS+e->slot,ref[e->left],e->at.kind!=IF_K); break;
+            case ALTERNATE: emit(p,IF_ELSE,ARGS+e->slot,0,0); break;
+            case CHOOSE: emit(p,IF_JOIN,dst,ref[e->left],ref[e->right]); break;
             case NEGATE: emit(p,MINUS,dst,-1,ref[e->left]); break;
             case ADD: case SUB: case MUL:
                 emit(p,e->op==ADD?PLUS:e->op==SUB?MINUS:TIMES,
@@ -296,6 +401,7 @@ static int program(Source src,int sleb) {
     while(p->tok.kind!=3) declaration(p);
     if(p->entry<0) fail_at(p,p->tok,-40);
     resolve_calls(p);
+    check_types(p);
     int64_t value=invoke(p,p->entry,NULL,0);
     if(sleb) {
         unsigned char bytes[10];

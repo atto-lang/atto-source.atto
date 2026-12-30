@@ -1,5 +1,11 @@
 // Left-associative infix operators. Zero ends the current expression.
 pub fnc seed_infix_power(int kind): int {
+    if kind eq 60 then return 6; fi
+    if kind eq 62 then return 6; fi
+    if kind eq 149 then return 6; fi
+    if kind eq 150 then return 6; fi
+    if kind eq 147 then return 5; fi
+    if kind eq 148 then return 5; fi
     if kind eq 42 then return 20; fi
     if kind eq 43 then return 10; fi
     if kind eq 45 then return 10; fi
@@ -27,11 +33,13 @@ pub fnc seed_sleb_tail(int value): int {
 // The legacy single-expression scanner stays unchanged. In the wider
 // profile @ is a delimiter, even when it touches the following name.
 pub fnc seed_program_step(int start, int cursor, int pending, int b): int {
-    if b neq 64 then return seed_lex_step(start, cursor, pending, b); fi
+    if b < 60 then return seed_lex_step(start, cursor, pending, b); fi
+    if b > 64 then return seed_lex_step(start, cursor, pending, b); fi
+    if b eq 63 then return -1; fi
     val step: int = seed_lex_step(start, cursor, pending, 59);
     if step < 0 then return step; fi
     if pending neq 0 then return step; fi
-    return step + 5;
+    return step + b - 59;
 }
 
 // Identifiers are folded in base 128 by the source adapter.
@@ -42,6 +50,17 @@ pub fnc seed_program_word(int word): int {
     if word eq 1800948 then return 136; fi // mut
     if word eq 12531 then return 137; fi // as
     if word eq 1897204 then return 138; fi // set
+    if word eq 207353836 then return 139; fi // bool
+    if word eq 245152485 then return 140; fi // true
+    if word eq 27585624549 then return 141; fi // false
+    if word eq 13542 then return 142; fi // if
+    if word eq 244986606 then return 143; fi // then
+    if word eq 213596645 then return 144; fi // else
+    if word eq 13161 then return 145; fi // fi
+    if word eq 28401448948 then return 146; fi // ifnot
+    if word eq 13041 then return 147; fi // eq
+    if word eq 1815281 then return 148; fi // neq
+    if word eq 4049845451251 then return 151; fi // unless
     return seed_unit_word(word);
 }
 
@@ -64,4 +83,26 @@ pub fnc seed_binding_mode(int keyword, int prior): int {
     if keyword eq 135 then return 1; fi
     if keyword eq 64 then return 1; fi
     return -40;
+}
+
+// Scalar type codes 1=int and 2=bool. Equality requires identical
+// operands. Ordering and arithmetic accept only integers.
+pub fnc seed_binary_type(int kind, int lhs, int rhs): int {
+    if lhs neq rhs then return -58; fi
+    if lhs < 1 then return -58; fi
+    if lhs > 2 then return -58; fi
+    if kind eq 147 then return 2; fi
+    if kind eq 148 then return 2; fi
+    if lhs neq 1 then return -58; fi
+    if seed_infix_power(kind) eq 6 then return 2; fi
+    if seed_infix_power(kind) > 6 then return 1; fi
+    return -58;
+}
+
+pub fnc seed_arm_type(int predicate, int yes_type, int no_type): int {
+    if predicate neq 2 then return -58; fi
+    if yes_type neq no_type then return -58; fi
+    if yes_type eq 1 then return 1; fi
+    if yes_type eq 2 then return 2; fi
+    return -58;
 }

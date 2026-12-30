@@ -114,6 +114,100 @@ fnc ir_entry(int id): int {
     return 0;
 }
 
+// Boolean values use canonical i64 0/1 at the scalar ABI boundary.
+fnc ir_compare(int op, int id, int lhs, int rhs): int {
+    stdio.print("  %cmp");
+    stdio.print(id);
+    stdio.print(" = icmp ");
+    if op eq 12 then
+        stdio.print("eq");
+    fi
+    if op eq 13 then
+        stdio.print("ne");
+    fi
+    if op eq 14 then
+        stdio.print("slt");
+    fi
+    if op eq 15 then
+        stdio.print("sgt");
+    fi
+    if op eq 16 then
+        stdio.print("sle");
+    fi
+    if op eq 17 then
+        stdio.print("sge");
+    fi
+    stdio.print(" i64 %v");
+    stdio.print(lhs);
+    stdio.print(", %v");
+    stdio.println(rhs);
+    stdio.print("  %v");
+    stdio.print(id);
+    stdio.print(" = zext i1 %cmp");
+    stdio.print(id);
+    stdio.println(" to i64");
+    return 0;
+}
+
+fnc ir_branch(int id, int test_id, int invert): int {
+    stdio.print("  %take");
+    stdio.print(id);
+    stdio.print(" = icmp ne i64 %v");
+    stdio.print(test_id);
+    stdio.print(", ");
+    stdio.println(invert);
+    stdio.print("  br i1 %take");
+    stdio.print(id);
+    stdio.print(", label %yes");
+    stdio.print(id);
+    stdio.print(", label %no");
+    stdio.println(id);
+    stdio.print("yes");
+    stdio.print(id);
+    stdio.println(":");
+    return 0;
+}
+
+// Dedicated exit blocks keep phi predecessors stable with nested arms.
+fnc ir_else(int id): int {
+    stdio.print("  br label %thenexit");
+    stdio.println(id);
+    stdio.print("thenexit");
+    stdio.print(id);
+    stdio.println(":");
+    stdio.print("  br label %join");
+    stdio.println(id);
+    stdio.print("no");
+    stdio.print(id);
+    stdio.println(":");
+    return 0;
+}
+
+fnc ir_join(int id, int yes_id, int no_id): int {
+    stdio.print("  br label %elseexit");
+    stdio.println(id);
+    stdio.print("elseexit");
+    stdio.print(id);
+    stdio.println(":");
+    stdio.print("  br label %join");
+    stdio.println(id);
+    stdio.print("join");
+    stdio.print(id);
+    stdio.println(":");
+    stdio.print("  %v");
+    stdio.print(id);
+    stdio.print(" = phi i64 [ %v");
+    stdio.print(yes_id);
+    stdio.print(", %thenexit");
+    stdio.print(id);
+    stdio.print(" ], [ %v");
+    stdio.print(no_id);
+    stdio.print(", %elseexit");
+    stdio.print(id);
+    stdio.println(" ]");
+    return 0;
+}
+
 // See enum EmitEvent in bootstrap/program.h.
 pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 0 then return ir_prelude(); fi
@@ -128,6 +222,11 @@ pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 9 then return ir_close_call(); fi
     if op eq 10 then return ir_return(a); fi
     if op eq 11 then return ir_entry(a); fi
+    if op eq 18 then return ir_branch(a, b, c); fi
+    if op eq 19 then return ir_else(a); fi
+    if op eq 20 then return ir_join(a, b, c); fi
+    if op < 12 then return -1; fi
+    if op < 18 then return ir_compare(op, a, b, c); fi
     return -1;
 }
 

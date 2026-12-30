@@ -62,6 +62,20 @@ const unit = expr => 'pub fnc main(): int { return '+expr+'; }';
 const fn = 'fnc sub(int x,int y): int { return x-y; }';
 const locals=body=>'pub fnc main(): int { '+body+' }';
 const good = [
+    [unit('if 2+3*4 eq 14 then 42 else 0 fi'),42n],
+    [unit('if -1 < 0 then if 5 >= 5 then 7 else 3 fi else 99 fi'),7n],
+    [unit('if false then 1 else ifnot 3 > 4 then 8 else 9 fi fi'),8n],
+    [unit('unless true then 3 else 5 fi'),5n],
+    [unit('if 4<=5 then 9 else 9223372036854775807+1 fi'),9n],
+    [unit('if 1 == 2 then boom(9223372036854775807) else 42 fi')+
+        'fnc boom(int a): int {return a+1;}',42n],
+    [unit('if true neq false then 5 else 11 fi'),5n],
+    [locals('let bool b=false; set b=3>1; return if b then 7 else 4 fi;'),7n],
+    [locals('const ok:bool=less(1,2); return choose(ok);')+
+        'fnc less(int x,int y): bool {return x<y;} fnc choose(bool b): int {return if b then 42 else 0 fi;}',42n],
+    [unit('if if false then false else true fi then 4 else 7 fi'),4n],
+    [unit('1 + (if 2 eq 2 then 3 else 4 fi) * 5'),16n],
+    [unit('if false then -9223372036854775808-1 else 0 fi'),0n],
     [locals('let x=10; const old=x; set x=x+2; let x=x*2; return x+old;'),34n],
     [locals('@a=5; @ mut b=6; @mut c=7; return a+b+c;'),18n],
     [locals('int a=3; val b:int=4; const mut c as int=5; return a*b+c;'),17n],
@@ -121,6 +135,30 @@ int main(int argc, char **argv) {
         assert.equal(r.stdout.length,0);
     }
     console.log('Runtime parameter probe passed: 4 values, 2 overflow traps');
+
+    // The compile-time main exercises only the safe arm. Drive both paths
+    // from the C caller, including an overflow that must remain lazy.
+    const source='fnc choose(int a,int b): int {return if a < 0 then b else b+1 fi;}'+unit('choose(-1,0)');
+    const compiled=driverRun('--program',source);
+    assert.equal(compiled.status,0,compiled.stderr.toString());
+    const moduleText=compiled.stdout.toString();
+    assert.match(moduleText,/br i1 %take/);
+    assert.match(moduleText,/phi i64/);
+    writeFileSync(file,moduleText.replace('define i32 @main()', 'define i32 @os_entry()')+
+        '\ndefine i64 @probe(i64 %a, i64 %b) {\n  %r = call i64 @f0(i64 %a, i64 %b)\n  ret i64 %r\n}\n');
+    for(const level of ['-O0','-O2']) {
+        const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
+        assert.equal(build.status,0,build.stderr.toString());
+        const max='9223372036854775807';
+        for(const [a,b,want] of [['-1',max,max],['1','41','42'],['0','-2','-1']]) {
+            const r=spawnSync(exe,[a,b],{timeout:5000});
+            assert.equal(r.status,0);
+            assert.equal(r.stdout.toString(),want);
+        }
+        assert.equal(spawnSync(exe,['0',max],{timeout:5000}).signal,'SIGILL');
+    }
+    console.log('Conditional runtime probe passed at -O0 and -O2');
+
 }
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
 try {
@@ -160,6 +198,20 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [unit('if 1 then 2 else 3 fi'),-58],
+    [unit('if true then 2 else false fi'),-58],
+    [unit('if true then 2 else missing() fi'),-53],
+    [unit('if false then true+1 else 2 fi'),-58],
+    [unit('if false then 1 else 9223372036854775807+1 fi'),-52],
+    [unit('if true then 2 fi'),-40],
+    [unit('if true then 2 else 3'),-40],
+    [unit('if 1 = 2 then 2 else 3 fi'),-40],
+    [unit('if true < false then 3 else 4 fi'),-58],
+    [unit('if 1 eq true then 3 else 4 fi'),-58],
+    [unit('+true'),-58],[unit('false'),-58],
+    [unit('1')+'fnc unused(): bool {return 3;}',-58],
+    [unit('f(1)')+'fnc f(bool flag):int {return 0;}',-58],
+    [locals('let b=true; set b=0; return 4;'),-58],
     ...['const','const mut','val','@','@mut','int'].map(k=>[locals(k+' x=1; set x=2; return x;'),-57]),
     [locals('set missing=3; return 0;'),-57],
     [locals('let x=1; x=2; return x;'),-40],
@@ -167,7 +219,7 @@ const bad=[
     [locals('let x=1; const x=2; return x;'),-51],
     [locals('let x=x+1; return x;'),-53],
     [locals('let x=1; set x=9223372036854775807+1; return 0;'),-52],
-    [locals('const x: bool=1; return x;'),-40],
+    [locals('const x: bool=1; return x;'),-58],
     [locals('let x=1; '+'set x=x+1; '.repeat(64)+'return x;'),-50],
     [unit('9223372036854775808'),-52],[unit('9223372036854775807+1'),-52],
     [unit('-9223372036854775808-1'),-52],[unit('3037000500*3037000500'),-52],
