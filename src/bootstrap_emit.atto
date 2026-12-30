@@ -570,9 +570,12 @@ pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 38 then return ir_fold(op, a, b, c); fi
     if op eq 39 then return ir_fold(op, a, b, c); fi
     if op eq 46 then return ir_read_byte(a, b, c); fi
-    if op > 39 then
-        if op < 46 then return ir_data(op, a, b); fi
-    fi
+    if op eq 40 then return ir_data(op, a, b); fi
+    if op eq 41 then return ir_data(op, a, b); fi
+    if op eq 42 then return ir_data(op, a, b); fi
+    if op eq 43 then return ir_data(op, a, b); fi
+    if op eq 44 then return ir_data(op, a, b); fi
+    if op eq 45 then return ir_data(op, a, b); fi
     if op < 12 then return -1; fi
     if op < 18 then return ir_compare(op, a, b, c); fi
     return -1;
