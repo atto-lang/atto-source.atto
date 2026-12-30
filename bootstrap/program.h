@@ -17,7 +17,8 @@ extern int64_t seed_infix_power(int64_t);
 extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
 
-enum { FUNCTIONS=64, SLOTS=64, ARGS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
+enum { FUNCTIONS=64, BINDINGS=64, MAX_ARRAY=64, EXTRA_CELLS=384,
+       SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
 typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE } Op;
 typedef enum { INFER, I64, BOOL } Type;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
@@ -31,14 +32,14 @@ typedef struct {
 } Expr;
 typedef struct {
     Token name, names[SLOTS];
-    int arity, count, init[SLOTS], mode[SLOTS], result;
+    int arity, count, extra, init[SLOTS], mode[SLOTS], result;
     Type types[SLOTS], returns;
     int shape[SLOTS];
     int first, hidden[SLOTS], length[SLOTS], offset[SLOTS];
 } Function;
 typedef struct {
-    Token name, fields[SLOTS];
-    Type types[SLOTS];
+    Token name, fields[BINDINGS];
+    Type types[BINDINGS];
     int count;
 } Shape;
 typedef struct {
@@ -46,7 +47,7 @@ typedef struct {
     size_t cursor;
     Token tok;
     int nf, used, fuel, entry, call_depth;
-    Shape shapes[SLOTS];
+    Shape shapes[BINDINGS];
     int shapes_used;
     Function fn[FUNCTIONS];
     Expr nodes[NODES];
@@ -108,7 +109,7 @@ static int lookup(Program *p,Function *f,Token t) {
     return -1;
 }
 static void bind_slot(Program *p,Function *f,Token t,int init,int mode) {
-    if(f->count==SLOTS) fail_at(p,t,-50);
+    if(f->count>=SLOTS || f->count-f->extra>=BINDINGS) fail_at(p,t,-50);
     if(init<0 && lookup(p,f,t)>=0) fail_at(p,t,-51);
     f->mode[f->count]=mode;
     f->names[f->count]=t;
@@ -299,12 +300,12 @@ static void shape_declaration(Program *p) {
     advance(p);
     Token tag=take(p,1);
     if(shape_id(p,tag) || word(p,tag,"Array")) fail_at(p,tag,-51);
-    if(p->shapes_used==SLOTS) fail_at(p,tag,-50);
+    if(p->shapes_used==BINDINGS) fail_at(p,tag,-50);
     Shape *s=&p->shapes[p->shapes_used++];
     s->name=tag;
     take(p,AS);
     while(!word(p,p->tok,"end")) {
-        if(s->count==SLOTS) fail_at(p,p->tok,-50);
+        if(s->count==BINDINGS) fail_at(p,p->tok,-50);
         Type type=scalar_type(p);
         Token key=take(p,1);
         if(field_index(p,s,key)>=0) fail_at(p,key,-51);
@@ -319,7 +320,7 @@ static void shape_declaration(Program *p) {
 // Keep evaluation order separate from nominal field layout.
 static void construct(Program *p,Function *f,int id,Token name,int mode) {
     Shape *s=&p->shapes[id-1];
-    int base=f->count, roots[SLOTS], order[SLOTS], used=0, seen[SLOTS]={0};
+    int base=f->count, roots[BINDINGS], order[BINDINGS], used=0, seen[BINDINGS]={0};
     if(s->count>SLOTS-base) fail_at(p,name,-50);
     if(shape_id(p,p->tok)!=id) fail_at(p,p->tok,-58);
     advance(p);
@@ -398,19 +399,23 @@ static void local_statement(Program *p, Function *f) {
     if(array || p->tok.kind=='[') {
         if(kw==SET || (!array && typed)) fail_at(p,name,-58);
         take(p,'[');
-        int items[SLOTS], count=0, base=f->count;
+        int items[MAX_ARRAY], count=0, base=f->count;
         if(p->tok.kind==']') fail_at(p,name,-58);
         // Resolve all initializers in the environment before the binding.
         for(;;) {
-            if(base+count>=SLOTS) fail_at(p,name,-50);
+            if(count>=MAX_ARRAY || base+count>=SLOTS) fail_at(p,name,-50);
             items[count++]=expression(p,f,1,0);
             if(p->tok.kind!=',') break;
             advance(p);
         }
         take(p,']'); take(p,';');
+        // The first element consumes the binding slot. Charge only
+        // subsequent elements to the independent per-frame array budget.
+        if(count-1>EXTRA_CELLS-f->extra) fail_at(p,name,-50);
         f->length[base]=count;
         for(int i=0;i<count;i++) {
             int slot=base+i;
+            if(i) f->extra++;
             bind_slot(p,f,name,items[i],mode);
             f->types[slot]=typed;
             f->hidden[slot]=i!=0;
