@@ -18,7 +18,7 @@ Expressions support decimal literals, lexical names, calls, groups, unary
 plus and minus, and left-associative +, - and * with multiplication first.
 A direct negative decimal can spell the signed minimum. There are no implicit conversions. Function names must be unique.
 A local binding hides a same-named function. Calls are checked for existence
-and arity even in unused helpers. Executed recursion is rejected.
+and arity even in unused helpers. Direct and mutual recursion are supported.
 
 The adapter evaluates the closed program with checked signed 64-bit operations
 before emission to reject invalid input. The --program backend independently
@@ -40,11 +40,11 @@ Input rejection produces a JSON byte span on stderr and no stdout.
 | -52 | Literal or arithmetic overflow |
 | -53 | Unresolved name or call through an integer |
 | -54 | Invalid argument count |
-| -55 | Recursive evaluation |
+| -55 | Call depth exceeded |
 
 Limits per input are 65536 bytes, 8192 expression and statement nodes, 64 functions,
-8 arguments, 64 slots per function including parameters, a depth limit
-of 96 and 100000 evaluator steps. Each process handles one input.
+8 arguments, 64 slots per function including parameters, an expression depth limit
+of 96 per invocation and 100000 evaluator steps. Each process handles one input.
 
 Atto supplies the scanner, keyword codes, operator precedence and signed
 LEB128 group encoding. The temporary C adapter owns the Pratt parser, typed
@@ -155,3 +155,24 @@ fnc find(int limit): int {
 The Atto emitter starts a fresh unreachable block after each nested return
 so later statements can still be emitted and checked. When every path
 returns, the final join ends in LLVM unreachable.
+
+### Bounded calls
+
+The public entry starts at depth zero. Each active helper call adds one
+level, up to 64 inclusive. Returning restores the caller's depth, including
+on early returns. Argument expressions run at the caller's depth. A call
+at depth 65 fails with -55 in closed evaluation and traps in emitted code.
+The hidden LLVM depth argument is separate from the eight source arguments.
+The evaluator's overall work budget remains independent of depth. Native
+execution has no equivalent total-work bound, so branching recursion can
+still be expensive.
+
+```atto
+fnc sum(int n): int {
+    if n eq 0 {return 0;}
+    return n + sum(n-1);
+}
+pub fnc main(): int {return sum(63);}
+```
+
+This returns 2016. Calling sum(64) would need 65 helper frames.

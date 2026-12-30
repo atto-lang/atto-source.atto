@@ -61,7 +61,15 @@ try {
 const unit = expr => 'pub fnc main(): int { return '+expr+'; }';
 const fn = 'fnc sub(int x,int y): int { return x-y; }';
 const locals=body=>'pub fnc main(): int { '+body+' }';
+const down='fnc down(int n): int {if n eq 0 {return 0;} let x=n; let y=down(n-1); return x+y;}';
+const parity='fnc even(int n): bool {if n eq 0 {return true;} return odd(n-1);}'+
+    'fnc odd(int n): bool {if n eq 0 {return false;} return even(n-1);}';
 const good = [
+    [unit('down(63)+down(63)')+down,4032n],
+    [unit('if odd(63) then 42 else 0 fi')+parity,42n],
+    [unit('fib(10)')+'fnc fib(int n):int {if n<2 {return n;} return fib(n-1)+fib(n-2);}',55n],
+    [unit('if false then down(64) else down(3) fi')+down,6n],
+    [unit('fact(20)')+'fnc fact(int n):int {return if n<2 then 1 else n*fact(n-1) fi;}',2432902008176640000n],
     [locals('if false {return 1;} else {return 42;}'),42n],
     [locals('if true do ifnot false {return 42;} else {return 1;} else return 0; fi'),42n],
     [locals('while true {while true {return 42;}} return 9223372036854775807+1;'),42n],
@@ -137,7 +145,7 @@ function signedLeb(v) {
 function probe(ir) {
     const file=join(work,'probe.ll'), caller=join(work,'caller.c'), exe=join(work,'probe');
     writeFileSync(file,ir.replace('define i32 @main()', 'define i32 @os_entry()')+
-        '\ndefine i64 @probe(i64 %a, i64 %b) {\n  %r = call i64 @f0(i64 %a, i64 %b)\n  ret i64 %r\n}\n');
+        '\ndefine i64 @probe(i64 %a, i64 %b) {\n  %r = call i64 @f0(i64 1, i64 %a, i64 %b)\n  ret i64 %r\n}\n');
     writeFileSync(caller,`#include <stdlib.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -170,7 +178,7 @@ int main(int argc, char **argv) {
     assert.match(moduleText,/br i1 %take/);
     assert.match(moduleText,/phi i64/);
     writeFileSync(file,moduleText.replace('define i32 @main()', 'define i32 @os_entry()')+
-        '\ndefine i64 @probe(i64 %a, i64 %b) {\n  %r = call i64 @f0(i64 %a, i64 %b)\n  ret i64 %r\n}\n');
+        '\ndefine i64 @probe(i64 %a, i64 %b) {\n  %r = call i64 @f0(i64 1, i64 %a, i64 %b)\n  ret i64 %r\n}\n');
     for(const level of ['-O0','-O2']) {
         const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
         assert.equal(build.status,0,build.stderr.toString());
@@ -256,6 +264,30 @@ int main(int argc, char **argv) {
         }
     }
     console.log('Early return probe passed at -O0 and -O2');
+    // The wrapper enters f0 at depth one, just like a call from main.
+    for(const mutual of [false,true]) {
+        const step=name=>'if n eq 0 {return total;} return '+name+'(n-1,total+n);';
+        const body='fnc descend(int n,int total):int {'+step(mutual?'other':'descend')+'}'+
+            (mutual?'fnc other(int n,int total):int {'+step('descend')+'}':'');
+        const recur=driverRun('--program',body+unit('descend(0,0)'));
+        assert.equal(recur.status,0,recur.stderr.toString());
+        writeFileSync(file,recur.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
+            '\ndefine i64 @probe('+wrapper);
+        for(const level of ['-O0','-O2']) {
+            const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
+            assert.equal(build.status,0,build.stderr.toString());
+            for(const n of [0,1,16,62,63,64,65,-1]) {
+                const r=spawnSync(exe,[String(n),'7'],{timeout:5000});
+                if(n<0 || n>=64) assert.equal(r.signal,'SIGILL');
+                else {
+                    assert.equal(r.status,0);
+                    assert.equal(r.stdout.toString(),String(7+n*(n+1)/2));
+                }
+            }
+        }
+    }
+    console.log('Direct and mutual recursion probe passed at -O0 and -O2');
+
 
 
 }
@@ -270,10 +302,10 @@ try {
         } else assert.equal(p.stderr.length,0);
         const ir=p.stdout.toString();
         assert.match(ir,/define internal i64 @f0\(/);
-        assert.match(ir,/define i64 @atto_entry\(\) \{\n  %r = call i64 @f[0-9]+\(\)/);
+        assert.match(ir,/define i64 @atto_entry\(\) \{\n  %r = call i64 @f[0-9]+\(i64 0\)/);
         if (Buffer.isBuffer(input)) {
-            assert.match(ir,/define internal i64 @f0\(i64 %v0, i64 %v1\)/);
-            assert.match(ir,/call i64 @f0\(i64 %v[0-9]+, i64 %v[0-9]+\)/);
+            assert.match(ir,/define internal i64 @f0\(i64 %call_depth, i64 %v0, i64 %v1\)/);
+            assert.match(ir,/call i64 @f0\(i64 %child_depth, i64 %v[0-9]+, i64 %v[0-9]+\)/);
         }
         const leb=driverRun('--sleb',input);
         assert.equal(leb.status,0,leb.stderr.toString());
@@ -297,6 +329,11 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [unit('down(64)')+down,-55],
+    [unit('if odd(64) then 1 else 0 fi')+parity,-55],
+    [unit('a()')+'fnc a():int {return b();} fnc b():int {return a();}',-55],
+    [unit('fact(21)')+'fnc fact(int n):int {return if n<2 then 1 else n*fact(n-1) fi;}',-52],
+    [unit('0')+'fnc unused(int n):int {return unused(true);}',-58],
     [locals('if false {return true;} return 0;'),-58],
     [locals('if true {return 1; return false;} return 0;'),-58],
     [unit('1')+'fnc unused():bool {while false {return 1;} return false;}',-58],

@@ -134,3 +134,8 @@ pub fnc seed_return_flow(int prior, int yes, int no): int {
     if no neq 1 then return 0; fi
     return 1;
 }
+
+// Maximum active calls below the entry function, shared by both backends.
+pub fnc seed_call_limit(): int {
+    return 64;
+}
