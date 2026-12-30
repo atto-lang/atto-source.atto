@@ -7,6 +7,7 @@ pub fnc seed_infix_power(int kind): int {
     if kind eq 147 then return 5; fi
     if kind eq 148 then return 5; fi
     if kind eq 42 then return 20; fi
+    if kind eq 47 then return 20; fi
     if kind eq 43 then return 10; fi
     if kind eq 45 then return 10; fi
     return 0;
@@ -33,7 +34,11 @@ pub fnc seed_sleb_tail(int value): int {
 // The legacy single-expression scanner stays unchanged. In the wider
 // profile @ is a delimiter, even when it touches the following name.
 pub fnc seed_program_step(int start, int cursor, int pending, int b): int {
-    if b < 60 then return seed_lex_step(start, cursor, pending, b); fi
+    if b < 60 then
+        if b neq 46 then
+            if b neq 47 then return seed_lex_step(start, cursor, pending, b); fi
+        fi
+    fi
     if b > 64 then return seed_lex_step(start, cursor, pending, b); fi
     if b eq 63 then return -1; fi
     val step: int = seed_lex_step(start, cursor, pending, 59);
