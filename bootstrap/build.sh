@@ -14,4 +14,6 @@ trap 'rm -rf "$tmp"' EXIT
 } > "$tmp/unit.atto"
 "$compiler" "$tmp/unit.atto" > "$tmp/unit.ll"
 grep '^define ' "$tmp/unit.ll"
-"${CLANG:-clang-15}" -std=c11 -Wall -Wextra -Werror bootstrap/source_driver.c "$tmp/unit.ll" -o "$out"
+clang=${CLANG:-clang-15}
+"$clang" -std=c11 -Wall -Wextra -Werror -c bootstrap/source_driver.c -o "$tmp/driver.o"
+"$clang" "$tmp/driver.o" "$tmp/unit.ll" -o "$out"

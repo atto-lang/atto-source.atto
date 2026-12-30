@@ -1,5 +1,5 @@
 // Stage 0 single-function profile. Words are at most six ASCII bytes
-// folded in base 128. Longer identifiers have word code zero.
+// folded in base 128. Longer identifiers stay generic.
 pub fnc seed_unit_word(int word): int {
     if word eq 1850082 then return 128; fi // pub
     if word eq 1685347 then return 129; fi // fnc

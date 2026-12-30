@@ -37,7 +37,7 @@ static Token next_token(Source src, size_t *cursor) {
         // A delimiter may be replayed exactly once after a pending token.
         size_t end = (size_t)step / 256;
         int kind = (int)(step % 256);
-        if (end <= start || end > src.length || end != pos + !pending ||
+        if (step < 256 || end <= start || end > src.length || end != pos + !pending ||
             (pending ? kind != pending : kind != b))
             return (Token){-43,start,pos};
         *cursor = end;
