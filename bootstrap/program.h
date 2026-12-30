@@ -21,7 +21,7 @@ enum { FUNCTIONS=64, SLOTS=64, ARGS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS
 typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END } Op;
 typedef enum { INFER, I64, BOOL } Type;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
-       IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K, BREAK_K, CONTINUE_K, DO_K };
+       IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K, BREAK_K, CONTINUE_K, DO_K, AND_K, OR_K, XOR_K };
 typedef struct {
     Op op;
     Type type;
@@ -55,7 +55,16 @@ static int same(Program *p, Token a, Token b) {
 }
 static void advance(Program *p) {
     Token t=next_token(p->src,&p->cursor,1);
+    while(t.kind=='/' && p->cursor<p->src.length && p->src.bytes[p->cursor]=='/') {
+        while(p->cursor<p->src.length && p->src.bytes[p->cursor]!='\n') p->cursor++;
+        t=next_token(p->src,&p->cursor,1);
+    }
     if(t.kind<0) fail_at(p,t,t.kind);
+    if(t.kind=='&' || t.kind=='|') {
+        if(p->cursor>=p->src.length || p->src.bytes[p->cursor]!=t.kind) fail_at(p,t,-40);
+        t.kind=t.kind=='&'?AND_K:OR_K;
+        t.end=++p->cursor;
+    }
     if((t.kind=='<' || t.kind=='>' || t.kind=='=') &&
        p->cursor<p->src.length && p->src.bytes[p->cursor]=='=') {
         t.kind=t.kind=='<' ? LE_K : t.kind=='>' ? GE_K : EQ_K;
@@ -97,11 +106,70 @@ static int literal(Program *p,int negative) {
     int64_t v=n>(uint64_t)INT64_MAX ? INT64_MIN : negative ? -(int64_t)n : (int64_t)n;
     return node(p,(Expr){.op=LITERAL,.at=t,.value=v});
 }
+static int expression(Program *,Function *,int,int);
+static int reduction(Program *p,Token t) {
+    const unsigned char *name=p->src.bytes+t.start;
+    if(t.end-t.start==2 && !memcmp(name,"Or",2)) return OR_K;
+    if(t.end-t.start==3 && !memcmp(name,"And",3)) return AND_K;
+    if(t.end-t.start==3 && !memcmp(name,"Xor",3)) return XOR_K;
+    return 0;
+}
+static int truth(Program *p,Token t,int value) {
+    return node(p,(Expr){.op=LITERAL,.type=BOOL,.at=t,.value=value});
+}
+// Reuse conditional lowering so the evaluator and LLVM see the same lazy arms.
+static int logical(Program *p,Function *f,Token t,int op,int lhs,int min,int depth) {
+    if(op==XOR_K) {
+        int rhs=expression(p,f,min,depth);
+        t.kind=NE_K;
+        return node(p,(Expr){.op=COMPARE,.at=t,.left=lhs,.right=rhs,.value=1});
+    }
+    t.kind=op==AND_K?IF_K:IFNOT_K;
+    int br=node(p,(Expr){.op=BRANCH,.at=t,.left=lhs});
+    int rhs=expression(p,f,min,depth);
+    int mid=node(p,(Expr){.op=ALTERNATE,.at=t});
+    int fallback=truth(p,t,op==OR_K);
+    int join=node(p,(Expr){.op=CHOOSE,.at=t,.slot=lhs,.left=rhs,.right=fallback});
+    p->nodes[br].slot=p->nodes[mid].slot=join;
+    return join;
+}
+static int reduce_call(Program *p,Function *f,Token t,int op,int depth) {
+    take(p,'(');
+    if(p->tok.kind=='[') {
+        advance(p);
+        int value=op==AND_K;
+        if(p->tok.kind!=']') for(;;) {
+            int bit=p->tok.kind==TRUE_K;
+            if(!bit && p->tok.kind!=FALSE_K) fail_at(p,p->tok,-58);
+            advance(p);
+            value=op==AND_K?(value && bit):op==OR_K?(value || bit):value^bit;
+            if(p->tok.kind!=',') break;
+            advance(p);
+        }
+        take(p,']'); take(p,')');
+        return truth(p,t,value);
+    }
+    if(p->tok.kind==')') fail_at(p,t,-54);
+    int lhs=expression(p,f,1,depth);
+    if(p->tok.kind!=',') fail_at(p,t,-54);
+    while(p->tok.kind==',') {
+        advance(p);
+        lhs=logical(p,f,t,op,lhs,1,depth);
+    }
+    take(p,')');
+    return lhs;
+}
 static int expression(Program *p,Function *f,int min,int depth) {
     Token t=p->tok;
     if(depth>DEPTH) fail_at(p,t,-50);
     int lhs;
-    if(t.kind==2) lhs=literal(p,0);
+    if(t.kind=='!') {
+        advance(p);
+        int arg=expression(p,f,30,depth+1);
+        int zero=truth(p,t,0);
+        t.kind=EQ_K;
+        lhs=node(p,(Expr){.op=COMPARE,.at=t,.left=arg,.right=zero});
+    } else if(t.kind==2) lhs=literal(p,0);
     else if(t.kind==TRUE_K || t.kind==FALSE_K) {
         advance(p);
         lhs=node(p,(Expr){.op=LITERAL,.at=t,.type=BOOL,.value=t.kind==TRUE_K});
@@ -131,7 +199,10 @@ static int expression(Program *p,Function *f,int min,int depth) {
     } else if(t.kind==1) {
         advance(p);
         int slot=lookup(p,f,t);
-        if(p->tok.kind=='.') {
+        if(p->tok.kind=='(' && reduction(p,t)) {
+            if(slot>=0) fail_at(p,t,-53);
+            lhs=reduce_call(p,f,t,reduction(p,t),depth+1);
+        } else if(p->tok.kind=='.') {
             if(slot>=0 || t.end-t.start!=7 || memcmp(p->src.bytes+t.start,"Integer",7))
                 fail_at(p,t,-53);
             advance(p);
@@ -166,6 +237,10 @@ static int expression(Program *p,Function *f,int min,int depth) {
         int power=(int)seed_infix_power(t.kind);
         if(power<min) return lhs;
         advance(p);
+        if(t.kind==AND_K || t.kind==OR_K) {
+            lhs=logical(p,f,t,t.kind,lhs,power+1,depth+1);
+            continue;
+        }
         int rhs=expression(p,f,power+1,depth+1);
         lhs=node(p,(Expr){.op=power<10?COMPARE:t.kind=='+'?ADD:t.kind=='-'?SUB:t.kind=='/'?QUOTIENT:MUL,.at=t,.left=lhs,.right=rhs});
     }
@@ -236,7 +311,7 @@ static int statements(Program *p,Function *f,int depth,int loop) {
             int cond=expression(p,f,1,0);
             int br=node(p,(Expr){.op=STMT_IF,.at=t,.left=cond});
             int braces=p->tok.kind=='{';
-            take(p,braces?'{':DO_K);
+            take(p,braces?'{':p->tok.kind==THEN_K?THEN_K:DO_K);
             int yes=statements(p,f,depth+1,loop), no=0;
             if(braces) take(p,'}');
             int mid=node(p,(Expr){.op=STMT_ELSE,.at=t,.slot=br});
@@ -278,6 +353,7 @@ static void declaration(Program *p) {
     take(p,129);
     Function *f=&p->fn[p->nf];
     f->name=p->tok;
+    if(reduction(p,f->name)) fail_at(p,f->name,-51);
     if(p->tok.kind==130 && visible) p->entry=p->nf;
     else if(p->tok.kind!=1) fail_at(p,p->tok,-40);
     for(int i=0;i<p->nf;i++) if(same(p,f->name,p->fn[i].name)) fail_at(p,f->name,-51);
@@ -338,6 +414,7 @@ static void check_types(Program *p) {
                     if(n[e->left].type!=I64) fail_at(p,e->at,-58);
                     break;
                 case ADD: case SUB: case MUL: case QUOTIENT: case REMAINDER: case COMPARE:
+                    if(e->op==COMPARE && e->value && n[e->left].type!=BOOL) fail_at(p,e->at,-58);
                     type=(int)seed_binary_type(e->op==REMAINDER?'/':e->at.kind,n[e->left].type,n[e->right].type);
                     break;
                 case LOOP_TEST: case STMT_IF:

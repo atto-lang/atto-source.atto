@@ -65,6 +65,34 @@ const down='fnc down(int n): int {if n eq 0 {return 0;} let x=n; let y=down(n-1)
 const parity='fnc even(int n): bool {if n eq 0 {return true;} return odd(n-1);}'+
     'fnc odd(int n): bool {if n eq 0 {return false;} return even(n-1);}';
 const good = [
+    // atto-spec 9c197850877c3f259d896112f71b6bd01739c33e boolean-call-reductions-v1
+    [`// Scalar-only target. Expected process exit 42.
+// No Array storage, user shadowing, or explicit-import support is implied.
+fnc scalar(bool a, bool b): bool {
+  return Xor(a, b) && !And(a, b) && Or(a, b);
+}
+pub fnc main(): int {
+  if !scalar(true, false) || !scalar(false, true) || scalar(true, true) || scalar(false, false) then return 1; fi
+  if !And(true, true, true) || And(true, false, true) then return 2; fi
+  if Or(false, false, false) || !Or(false, true, false) then return 3; fi
+  if !Xor(true, true, true) || Xor(true, true) then return 4; fi
+  return 42;
+}
+`,42n],
+    [`// Literal-only Boolean packs. Expected process exit 42.
+// This does not establish general Array<bool> allocation, borrowing or reuse.
+pub fnc main(): int {
+  if !Xor([true, false]) || And([true, false, true, true, true]) || !Or([true, false, true, false]) then return 1; fi
+  if !And([]) || Or([]) || Xor([]) then return 2; fi
+  if And([false]) || !And([true]) || Or([false]) || !Or([true]) || Xor([false]) || !Xor([true]) then return 3; fi
+  if !Xor([true, true, true]) || Xor([true, true]) then return 4; fi
+  return 42;
+}
+`,42n],
+    [unit('if true || false && false then 42 else 0 fi'),42n],
+    [unit('if !false && 2+3 eq 5 then 42 else 0 fi'),42n],
+    [unit('if And(false,1/0 eq 0) || Or(true,1/0 eq 0) then 42 else 0 fi'),42n],
+    [unit('if false && 1/0 eq 0 || true then 42 else 0 fi'),42n],
     [unit('1/2'),0n],[unit('-7/3'),-2n],[unit('7/-3'),-2n],
     [unit('2+20/3*4'),26n],[unit('20/3/2'),3n],
     [unit('Integer.rem(-7,3)'),-1n],[unit('Integer.rem(7,-3)'),1n],
@@ -313,6 +341,23 @@ int main(int argc, char **argv) {
         }
     }
     console.log('Division and remainder probe passed at -O0 and -O2');
+    for(const cond of ['a eq 0 || 1/b eq 1','!(a neq 0 && 1/b neq 1)','Or(a eq 0,1/b eq 1)','!And(a neq 0,1/b neq 1)']) {
+        const logic=driverRun('--program','fnc test(int a,int b):int {return if '+cond+' then 1 else 0 fi;}'+unit('test(0,0)'));
+        assert.equal(logic.status,0,logic.stderr.toString());
+        writeFileSync(file,logic.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
+            '\ndefine i64 @probe('+wrapper);
+        for(const level of ['-O0','-O2']) {
+            const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
+            assert.equal(build.status,0,build.stderr.toString());
+            for(const [a,b,want] of [[0,0,1],[1,1,1],[1,2,0],[1,0,null]]) {
+                const r=spawnSync(exe,[String(a),String(b)],{timeout:5000});
+                if(want===null) assert.equal(r.signal,'SIGILL');
+                else {assert.equal(r.status,0);assert.equal(r.stdout.toString(),String(want));}
+            }
+        }
+    }
+    console.log('Short-circuit probe passed at -O0 and -O2');
+
 
 
 
@@ -356,6 +401,15 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [unit('if Xor(true,1/0 eq 0) then 1 else 0 fi'),-60],
+    [unit('if true && 1/0 eq 0 then 1 else 0 fi'),-60],
+    [unit('if false || 1/0 eq 0 then 1 else 0 fi'),-60],
+    [unit('if !1 then 1 else 0 fi'),-58],
+    [unit('if false && 1 then 1 else 0 fi'),-58],
+    [unit('if true || missing() then 1 else 0 fi'),-53],
+    [unit('if true | false then 1 else 0 fi'),-40],
+    ...['And','Or','Xor'].flatMap(name=>['','true','1,1','false,1','[true,1]','[[true]]'].map(args=>
+        [unit('if '+name+'('+args+') then 1 else 0 fi'),args===''||args==='true'?-54:-58])),
     [unit('1/0'),-60],[unit('Integer.rem(1,0)'),-60],
     [unit('-9223372036854775808/-1'),-52],
     [unit('true/1'),-58],[unit('Integer.rem(false,1)'),-58],
