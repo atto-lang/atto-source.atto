@@ -1,0 +1,31 @@
+// Stage 0. The host supplies checked bytes, never C source fragments.
+// Events 0, 2 and 3 delimit the translation unit. Event 1 emits one byte.
+fnc emit_session(int event, int octet): int {
+    if event eq 1 then
+        if octet < 1 then return 1; fi
+        if octet > 127 then return 1; fi
+        stdio.print(octet);
+        stdio.print(",");
+        return 0;
+    fi
+    if event eq 0 then
+        stdio.println("extern int atto_native_launch_session(int,char **,const char *,const char *,const char *,const char *);");
+        stdio.print("static const char digest[] = {");
+        return 0;
+    fi
+    if event eq 2 then
+        stdio.println("0};");
+        stdio.print("static const char plan[] = {");
+        return 0;
+    fi
+    if event eq 3 then
+        stdio.println("0};");
+        stdio.println("int main(int argc, char **argv) {");
+        stdio.println("  return atto_native_launch_session(argc,argv,\"archive_store\",\"session_blocking\",digest,plan);");
+        stdio.println("}");
+        return 0;
+    fi
+    return 1;
+}
+
+pub fnc main(): int { return emit_session(4, 0); }
