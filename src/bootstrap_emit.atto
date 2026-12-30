@@ -1,0 +1,20 @@
+// LLVM IR for a closed, successfully evaluated integer program.
+// Only the signed value varies. No user text enters LLVM identifiers.
+pub fnc seed_emit_llvm(int value): int {
+    stdio.println("define i64 @atto_entry() {");
+    stdio.print("  ret i64 ");
+    stdio.println(value);
+    stdio.println("}");
+    stdio.println("define i32 @main() {");
+    stdio.println("  %v = call i64 @atto_entry()");
+    stdio.println("  %s = trunc i64 %v to i32");
+    stdio.println("  ret i32 %s");
+    stdio.println("}");
+    return 0;
+}
+
+// Stage 0 requires a synchronous root for modules using stdio.
+// The bootstrap build retains only the emitter and its dependencies.
+pub fnc main(): int {
+    return seed_emit_llvm(42);
+}

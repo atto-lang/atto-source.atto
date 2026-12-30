@@ -43,5 +43,14 @@ of 96 and 100000 evaluated nodes. Each process handles one input.
 
 Atto supplies the scanner, keyword codes, operator precedence and signed
 LEB128 group encoding. The temporary C adapter owns the Pratt parser, typed
-integer arena, scopes, checked evaluator, buffers and LLVM template. This
+integer arena, scopes, checked evaluator and buffers. This
 does not qualify a self-hosted frontend or general LLVM code generator.
+
+The --program LLVM template is authored in src/bootstrap_emit.atto.
+The pinned frontend requires a synchronous main for stdio. LLVM opt-15
+internalizes other definitions and removes the unused root before linking.
+Set OPT to the matching LLVM opt binary if necessary. The single-use C
+output adapter implements only literal, integer formatting and immediate
+print operations. It buffers at most 512 bytes before publishing. It is
+unsuitable for escaping string handles or concurrent output. The original
+no-flag mode continues to use the older C wrapper.
