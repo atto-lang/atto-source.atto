@@ -77,7 +77,11 @@ for(const a of [0,2,17]) for(const b of [0,3,11]) for(const c of [1,4]) {
 }
 const errors=new Map([['',-1n],['   ',-4n],['1+',-3n],['1 + ',-5n],['1 2',-3n],
     ['*3',-1n],['3+*4',-3n],['2/3',-2n],['1+z',-3n],['1**2',-3n]]);
+const point='define struct Point as int x; int y; end ';
 const good = [
+    [point+locals('val Point p=Point{y:20,x:2}; return p.x+2*p.y;'),42n],
+    ['define struct Flag as bool ok; int n; end '+locals('let Flag f=Flag{n:42,ok:true}; return if f.ok then f.n else 0 fi;'),42n],
+    [point+locals('val Point a=Point{x:2,y:3}; val Point b=Point{y:a.x,x:a.y}; return b.x*10+b.y;'),32n],
     [parser+unit('parse_digits('+packSource('12+3*4')+',6)'),24n],
     [`// Expected process exit: 42. Compile and execute with each backend.
 // No host-language replacement or constant success return is evidence.
@@ -496,6 +500,15 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [point+locals('val Point p=Point{x:1}; return 0;'),-58],
+    [point+locals('val Point p=Point{x:1,x:2}; return 0;'),-51],
+    [point+locals('val Point p=Point{x:1,z:2}; return 0;'),-53],
+    [point+locals('val Point p=Point{y:true,x:1}; return 0;'),-58],
+    [point+locals('val Point p=Point{x:1,y:2}; return p;'),-58],
+    [point+locals('val Point p=Point{x:1,y:2}; return p.z;'),-53],
+    [point+locals('val Point p=Point{y:1/0,x:9223372036854775807+1}; return 0;'),-60],
+    [point+'define struct Other as int x; int y; end '+locals('val Point p=Other{x:1,y:2}; return 0;'),-58],
+    ['define struct Bad as int x; bool x; end '+unit('0'),-51],
     [locals('let a=[1]; return a[-1];'),-61],
     [locals('let a=[1]; set a[1]=2; return 0;'),-61],
     [locals('let a=[1]; return a[true];'),-58],

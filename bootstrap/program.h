@@ -33,13 +33,21 @@ typedef struct {
     Token name, names[SLOTS];
     int arity, count, init[SLOTS], mode[SLOTS], result;
     Type types[SLOTS], returns;
+    int shape[SLOTS];
     int first, hidden[SLOTS], length[SLOTS], offset[SLOTS];
 } Function;
+typedef struct {
+    Token name, fields[SLOTS];
+    Type types[SLOTS];
+    int count;
+} Shape;
 typedef struct {
     Source src;
     size_t cursor;
     Token tok;
     int nf, used, fuel, entry, call_depth;
+    Shape shapes[SLOTS];
+    int shapes_used;
     Function fn[FUNCTIONS];
     Expr nodes[NODES];
     jmp_buf escape;
@@ -52,6 +60,17 @@ static _Noreturn void fail_at(Program *p, Token t, int code) {
 static int same(Program *p, Token a, Token b) {
     size_t len=a.end-a.start;
     return len==b.end-b.start && !memcmp(p->src.bytes+a.start,p->src.bytes+b.start,len);
+}
+static int word(Program *p,Token t,const char *name) {
+    return t.kind==1 && t.end-t.start==strlen(name) && !memcmp(p->src.bytes+t.start,name,strlen(name));
+}
+static int shape_id(Program *p,Token name) {
+    for(int i=0;i<p->shapes_used;i++) if(same(p,p->shapes[i].name,name)) return i+1;
+    return 0;
+}
+static int field_index(Program *p,Shape *s,Token t) {
+    for(int i=0;i<s->count;i++) if(same(p,s->fields[i],t)) return i;
+    return -1;
 }
 static void advance(Program *p) {
     Token t=next_token(p->src,&p->cursor,1);
@@ -210,6 +229,12 @@ static int expression(Program *p,Function *f,int min,int depth) {
         if(p->tok.kind=='(' && reduction(p,t)) {
             if(slot>=0) fail_at(p,t,-53);
             lhs=reduce_call(p,f,t,reduction(p,t),depth+1);
+        } else if(p->tok.kind=='.' && slot>=0 && f->shape[slot]) {
+            advance(p);
+            Token key=take(p,1);
+            int k=field_index(p,&p->shapes[f->shape[slot]-1],key);
+            if(k<0) fail_at(p,key,-53);
+            lhs=node(p,(Expr){.op=NAME,.at=key,.slot=slot+k,.value=1});
         } else if(p->tok.kind=='.') {
             if(slot>=0 || t.end-t.start!=7 || memcmp(p->src.bytes+t.start,"Integer",7))
                 fail_at(p,t,-53);
@@ -268,10 +293,67 @@ static Type scalar_type(Program *p) {
     return I64;
 }
 
+static void shape_declaration(Program *p) {
+    advance(p);
+    if(!word(p,p->tok,"struct")) fail_at(p,p->tok,-40);
+    advance(p);
+    Token tag=take(p,1);
+    if(shape_id(p,tag) || word(p,tag,"Array")) fail_at(p,tag,-51);
+    if(p->shapes_used==SLOTS) fail_at(p,tag,-50);
+    Shape *s=&p->shapes[p->shapes_used++];
+    s->name=tag;
+    take(p,AS);
+    while(!word(p,p->tok,"end")) {
+        if(s->count==SLOTS) fail_at(p,p->tok,-50);
+        Type type=scalar_type(p);
+        Token key=take(p,1);
+        if(field_index(p,s,key)>=0) fail_at(p,key,-51);
+        s->types[s->count]=type;
+        s->fields[s->count++]=key;
+        take(p,';');
+    }
+    if(!s->count) fail_at(p,tag,-58);
+    advance(p);
+}
+
+// Keep evaluation order separate from nominal field layout.
+static void construct(Program *p,Function *f,int id,Token name,int mode) {
+    Shape *s=&p->shapes[id-1];
+    int base=f->count, roots[SLOTS], order[SLOTS], used=0, seen[SLOTS]={0};
+    if(s->count>SLOTS-base) fail_at(p,name,-50);
+    if(shape_id(p,p->tok)!=id) fail_at(p,p->tok,-58);
+    advance(p);
+    take(p,'{');
+    for(;;) {
+        Token key=take(p,1);
+        int k=field_index(p,s,key);
+        if(k<0) fail_at(p,key,-53);
+        if(seen[k]) fail_at(p,key,-51);
+        seen[k]=1;
+        order[used++]=k;
+        take(p,':');
+        roots[k]=expression(p,f,1,0);
+        if(p->tok.kind!=',') break;
+        advance(p);
+    }
+    if(used!=s->count) fail_at(p,name,-58);
+    take(p,'}'); take(p,';');
+    f->shape[base]=id;
+    for(int k=0;k<used;k++) {
+        bind_slot(p,f,name,roots[k],mode);
+        f->hidden[base+k]=k!=0;
+        f->types[base+k]=s->types[k];
+    }
+    for(int i=0;i<used;i++) {
+        int k=order[i];
+        node(p,(Expr){.op=INIT,.at=name,.slot=base+k,.left=roots[k]});
+    }
+}
+
 static void local_statement(Program *p, Function *f) {
     int kw=p->tok.kind;
     advance(p);
-    int array=0;
+    int array=0, shape=0;
     Type typed=kw==INT_TYPE ? I64 : kw==BOOL_TYPE ? BOOL : INFER;
     if(!typed && kw!=SET) {
         if(p->tok.kind==MUT) {
@@ -280,7 +362,8 @@ static void local_statement(Program *p, Function *f) {
                 fprintf(stderr,"{\"warning\":\"redundant_mut\",\"start\":%zu,\"end\":%zu}\n",mut.start,mut.end);
         }
         Token tag=p->tok;
-        if(tag.kind==1 && tag.end-tag.start==5 && !memcmp(p->src.bytes+tag.start,"Array",5)) {
+        if((shape=shape_id(p,tag))) advance(p);
+        else if(tag.kind==1 && tag.end-tag.start==5 && !memcmp(p->src.bytes+tag.start,"Array",5)) {
             advance(p);
             take(p,'<');
             typed=scalar_type(p);
@@ -289,13 +372,14 @@ static void local_statement(Program *p, Function *f) {
         } else if(p->tok.kind==INT_TYPE || p->tok.kind==BOOL_TYPE) typed=scalar_type(p);
     }
     Token name=take(p,1);
-    if(!typed && kw!=SET && (p->tok.kind==':' || p->tok.kind==AS)) {
+    if(!typed && !shape && kw!=SET && (p->tok.kind==':' || p->tok.kind==AS)) {
         advance(p);
         typed=scalar_type(p);
     }
     int old=lookup(p,f,name);
     int mode=(int)seed_binding_mode(kw==BOOL_TYPE?INT_TYPE:kw,old<0 ? 0 : f->mode[old]);
     if(mode<0) fail_at(p,name,mode);
+    if(kw==SET && f->shape[old]) fail_at(p,name,-58);
     if(kw==SET && (p->tok.kind=='[' || f->length[old])) {
         if(!f->length[old] || p->tok.kind!='[') fail_at(p,name,-58);
         advance(p);
@@ -307,6 +391,10 @@ static void local_statement(Program *p, Function *f) {
         return;
     }
     take(p,'=');
+    if(shape) {
+        construct(p,f,shape,name,mode);
+        return;
+    }
     if(array || p->tok.kind=='[') {
         if(kw==SET || (!array && typed)) fail_at(p,name,-58);
         take(p,'[');
@@ -466,7 +554,7 @@ static void check_types(Program *p) {
                 int type=e->type;
                 switch(e->op) {
                 case NAME:
-                    if(f->length[e->slot]) fail_at(p,e->at,-58);
+                    if(f->length[e->slot] || (f->shape[e->slot] && !e->value)) fail_at(p,e->at,-58);
                     type=f->types[e->slot]; break;
                 case ELEMENT: case PUT:
                     if(n[e->left].type!=I64) fail_at(p,e->at,-58);
@@ -736,6 +824,7 @@ static int program(Source src,int sleb) {
     p->src=src; p->entry=-1; p->fuel=WORK;
     if(setjmp(p->escape)) return EXIT_FAILURE;
     advance(p);
+    while(word(p,p->tok,"define")) shape_declaration(p);
     while(p->tok.kind!=3) declaration(p);
     if(p->entry<0) fail_at(p,p->tok,-40);
     resolve_calls(p);

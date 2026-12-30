@@ -227,3 +227,18 @@ convention. Invalid input returns a negative offset diagnostic. The tests
 compare valid results against both independent expected values and the C
 Pratt parser and exercise unseen native inputs. The production driver
 still uses the C parser.
+
+### Nominal scalar structs and AST storage
+
+Declare structs before functions with `define struct Span as int start; int stop; end`.
+Construct a typed local with `val Span s=Span{stop:8,start:0};` and read
+fields with `s.start`. Each field occupies one scalar slot. The constructor
+checks nominal identity, complete labels and exact field types. Expressions
+execute in written order and slots follow declaration order. This stage
+supports up to 64 struct types with nonempty int or bool fields. Nested
+structs, field mutation and aggregate function boundaries remain unsupported.
+
+The parser fixture constructs Span values and stores expression nodes in
+a local eight-entry arena. Children precede parents. Once parsing has
+consumed every span, evaluation reuses the byte buffer for results and
+checks child IDs before reading them.
