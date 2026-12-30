@@ -1,4 +1,4 @@
-// Stage 0 executable parser experiment. Up to eight ASCII bytes are
+// Stage 0 executable parser experiment. Seven chunks of nine ASCII bytes are
 // packed little endian in base 128. Offsets are zero-based, end exclusive.
 // Negative results encode -(first invalid offset + 1).
 define struct Span as
@@ -6,22 +6,29 @@ define struct Span as
     int stop;
 end
 
-fnc parse_digits(int input, int size): int {
-    if size < 1 || size > 8 || input < 0 {return -1;}
-    let remaining=input;
-    let bytes=[0,0,0,0,0,0,0,0];
+fnc parse_digits(int a,int b,int c,int d,int e,int f,int g,int size): int {
+    if size < 1 || size > 63 {return -1;}
+    val chunks=[a,b,c,d,e,f,g];
+    let bytes=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
     let i=0;
-    while i<size {
-        set bytes[i]=Integer.rem(remaining,128);
-        set remaining=remaining/128;
-        set i=i+1;
+    let chunk=0;
+    while chunk<7 {
+        let remaining=chunks[chunk];
+        if remaining<0 {return -1;}
+        let limit=(chunk+1)*9;
+        while i<size && i<limit {
+            set bytes[i]=Integer.rem(remaining,128);
+            set remaining=remaining/128;
+            set i=i+1;
+        }
+        if remaining neq 0 {return -1;}
+        set chunk=chunk+1;
     }
-    if remaining neq 0 {return -1;}
 
     // Token arena. Decimal spans refer to the immutable source bytes.
-    let kind=[0,0,0,0,0,0,0,0];
-    let starts=[0,0,0,0,0,0,0,0];
-    let ends=[0,0,0,0,0,0,0,0];
+    let kind=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+    let starts=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+    let ends=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
     let count=0;
     set i=0;
     while i<size {
@@ -40,10 +47,10 @@ fnc parse_digits(int input, int size): int {
     }
 
     // Parse sum := product ('+' product)* and product := number ('*' number)*.
-    // Stable postorder IDs. A valid input has at most seven nodes.
-    // Each binary payload packs two three-bit child IDs, left first.
-    let tag=[0,0,0,0,0,0,0,0];
-    let payload=[0,0,0,0,0,0,0,0];
+    // Stable postorder IDs. A valid input has at most 63 nodes.
+    // Each binary payload packs two six-bit child IDs, left first.
+    let tag=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+    let payload=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
     let used=0;
     let sum=-1;
     let product=-1;
@@ -54,7 +61,7 @@ fnc parse_digits(int input, int size): int {
         let value=0;
         let pos=span.start;
         while pos<span.stop {
-            set value=value*10+bytes[pos]-48;
+            set value=value*10+(bytes[pos]-48);
             set pos=pos+1;
         }
         set tag[used]=2;
@@ -62,7 +69,7 @@ fnc parse_digits(int input, int size): int {
         set used=used+1;
         if product>=0 {
             set tag[used]=42;
-            set payload[used]=product*8+used-1;
+            set payload[used]=product*64+used-1;
             set used=used+1;
         }
         set product=used-1;
@@ -70,7 +77,7 @@ fnc parse_digits(int input, int size): int {
         if i eq count || kind[i] eq 43 {
             if sum>=0 {
                 set tag[used]=43;
-                set payload[used]=sum*8+product;
+                set payload[used]=sum*64+product;
                 set used=used+1;
             }
             set sum=used-1;
@@ -88,9 +95,9 @@ fnc parse_digits(int input, int size): int {
     while i<used {
         if tag[i] eq 2 {set bytes[i]=payload[i];}
         else {
-            let left=payload[i]/8;
-            let right=Integer.rem(payload[i],8);
-            if left>=i || right>=i {return -10;}
+            let left=payload[i]/64;
+            let right=Integer.rem(payload[i],64);
+            if left>=i || right>=i {return -65;}
             if tag[i] eq 42 {set bytes[i]=bytes[left]*bytes[right];}
             else {set bytes[i]=bytes[left]+bytes[right];}
         }

@@ -66,9 +66,13 @@ const parity='fnc even(int n): bool {if n eq 0 {return true;} return odd(n-1);}'
     'fnc odd(int n): bool {if n eq 0 {return false;} return even(n-1);}';
 const parser=readFileSync('tests/fixtures/span_parser.atto','utf8');
 function packSource(source) {
-    assert(source.length<=8 && [...source].every(c=>c.charCodeAt(0)<128));
-    return [...source].reverse().reduce((value,c)=>128n*value+BigInt(c.charCodeAt(0)),0n);
+    assert(source.length<=63 && [...source].every(c=>c.charCodeAt(0)<128));
+    const chunks=Array(7).fill(0n);
+    for(let i=0;i<source.length;i++)
+        chunks[Math.floor(i/9)] |= BigInt(source.charCodeAt(i)) << BigInt(7*(i%9));
+    return [...chunks,source.length].map(String);
 }
+const parserCall = source => 'parse_digits('+packSource(source).join(',')+')';
 const samples=new Map([['12+3*4',24n],[' 1 + 2 ',3n],['99999999',99999999n],
     ['0*7+1',1n],['2*3*4',24n],['1+2*3+4',11n],['42',42n]]);
 for(const a of [0,2,17]) for(const b of [0,3,11]) for(const c of [1,4]) {
@@ -77,12 +81,25 @@ for(const a of [0,2,17]) for(const b of [0,3,11]) for(const c of [1,4]) {
 }
 const errors=new Map([['',-1n],['   ',-4n],['1+',-3n],['1 + ',-5n],['1 2',-3n],
     ['*3',-1n],['3+*4',-3n],['2/3',-2n],['1+z',-3n],['1**2',-3n]]);
+samples.set('1+'.repeat(31)+'1',32n);
+samples.set('2*'.repeat(31)+'1',1n<<31n);
+samples.set('9223372036854775807',9223372036854775807n);
+for(let edge=9;edge<63;edge+=9) {
+    samples.set(' '.repeat(edge-1)+'42+3*2',48n);
+    errors.set(' '.repeat(edge)+'x',-1n-BigInt(edge));
+}
+samples.set(' '.repeat(61)+'42',42n);
+errors.set(' '.repeat(62)+'x',-63n);
+errors.set('1+'.repeat(31)+' ',-64n);
 const point='define struct Point as int x; int y; end ';
+const fullArray='['+Array(64).fill(0).join(',')+']';
+const sixArrays=Array.from({length:6},(_,i)=>'let a'+i+'='+fullArray+';').join('');
 const good = [
+    [locals(sixArrays+'let tail=[0,1,2,3,4,5,6]; return tail[6];'),6n],
     [point+locals('val Point p=Point{y:20,x:2}; return p.x+2*p.y;'),42n],
     ['define struct Flag as bool ok; int n; end '+locals('let Flag f=Flag{n:42,ok:true}; return if f.ok then f.n else 0 fi;'),42n],
     [point+locals('val Point a=Point{x:2,y:3}; val Point b=Point{y:a.x,x:a.y}; return b.x*10+b.y;'),32n],
-    [parser+unit('parse_digits('+packSource('12+3*4')+',6)'),24n],
+    [parser+unit(parserCall('12+3*4')),24n],
     [`// Expected process exit: 42. Compile and execute with each backend.
 // No host-language replacement or constant success return is evidence.
 fnc scalar(bool a, bool b): bool {
@@ -425,19 +442,33 @@ int main(int argc, char **argv) {
         }
     }
     console.log('Array probe passed at -O0 and -O2');
-    const parsed=driverRun('--program',parser+unit('parse_digits(49,1)'));
+    const parsed=driverRun('--program',parser+unit(parserCall('1')));
     assert.equal(parsed.status,0,parsed.stderr.toString());
+    const params=Array.from({length:8},(_,i)=>'i64 %a'+i).join(', ');
     writeFileSync(file,parsed.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
-        '\ndefine i64 @probe('+wrapper);
+        '\ndefine i64 @probe('+params+') {\n  %r = call i64 @f0(i64 1, '+params+')\n  ret i64 %r\n}\n');
+    writeFileSync(caller,`#include <stdlib.h>
+#include <inttypes.h>
+#include <stdio.h>
+extern int64_t probe(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t);
+int main(int argc,char **argv) {
+    if(argc!=9) return 1;
+    int64_t args[8];
+    for(int i=0;i<8;i++) args[i]=strtoll(argv[i+1],0,10);
+    printf("%" PRId64,probe(args[0],args[1],args[2],args[3],args[4],args[5],args[6],args[7]));
+    return 0;
+}`);
     for(const level of ['-O0','-O2']) {
         const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
         assert.equal(build.status,0,build.stderr.toString());
         for(const [source,want] of [...samples,...errors]) {
-            const result=spawnSync(exe,[String(packSource(source)),String(source.length)],{timeout:5000});
+            const result=spawnSync(exe,packSource(source),{timeout:5000});
             assert.equal(result.status,0,source);
             assert.equal(result.stdout.toString(),String(want),source);
         }
-        for(const args of [['49','9'],['-1','1'],['128','1']]) {
+        for(const [index,value] of [[7,'64'],[7,'-1'],[0,'-1'],[0,'128'],[6,'1']]) {
+            const args=packSource('1');
+            args[index]=value;
             const result=spawnSync(exe,args,{timeout:5000});
             assert.equal(result.status,0);
             assert.equal(result.stdout.toString(),'-1');
@@ -453,7 +484,7 @@ int main(int argc, char **argv) {
 // Compare an Atto-authored parser against the Stage 0 Pratt parser and
 // independently generated expectations. Division is outside this subset.
 for(const [source,want] of [...samples,...errors]) {
-    const guest=driverRun('--sleb',parser+unit('parse_digits('+packSource(source)+','+source.length+')'));
+    const guest=driverRun('--sleb',parser+unit(parserCall(source)));
     assert.equal(guest.status,0,guest.stderr.toString());
     assert.deepEqual(guest.stdout,signedLeb(want),source);
     if(samples.has(source)) {
@@ -500,6 +531,9 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [locals(sixArrays+'let tail=[0,1,2,3,4,5,6,7]; return 0;'),-50],
+    [parser+unit(parserCall('9223372036854775808')),-52],
+    [parser+unit(parserCall('9223372036854775807+1')),-52],
     [point+locals('val Point p=Point{x:1}; return 0;'),-58],
     [point+locals('val Point p=Point{x:1,x:2}; return 0;'),-51],
     [point+locals('val Point p=Point{x:1,z:2}; return 0;'),-53],

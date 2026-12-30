@@ -44,7 +44,7 @@ Input rejection produces a JSON byte span on stderr and no stdout.
 | -60 | Zero divisor in division or remainder |
 
 Limits per input are 65536 bytes, 8192 expression and statement nodes, 64 functions,
-8 arguments, 64 slots per function including parameters, an expression depth limit
+8 arguments, 64 binding slots per function including parameters, an expression depth limit
 of 96 per invocation and 100000 evaluator steps. Each process handles one input.
 
 Atto supplies the scanner, keyword codes, operator precedence and signed
@@ -206,8 +206,8 @@ Literal packs are folded during parsing and require no runtime storage.
 
 Declare a nonempty homogeneous literal with let or a fixed binding, for
 example `let Array<int> a=[10,20];` or `val flags=[true,false];`. Inferred
-elements must agree. The literal determines the length. Each element uses
-one of the 64 frame slots and each invocation owns its storage. Initializers
+elements must agree. The literal determines the length. The first element uses one binding slot. Further elements share a
+budget of 384 extra cells per frame. Each array holds at most 64 elements and each invocation owns its storage. Initializers
 run in source order on each visit before the new name becomes visible.
 
 Read with `a[i]` and write with `set a[i]=value;` on a let binding.
@@ -219,10 +219,11 @@ this bootstrap subset.
 
 ### Atto parser experiment
 
-The executable fixture tests/fixtures/span_parser.atto scans up to eight
+The executable fixture tests/fixtures/span_parser.atto scans up to 63
 ASCII bytes into local arrays of kinds and half-open source spans. It
 parses unsigned decimals, spaces, addition and multiplication with normal
-precedence. The packed base-128 input is a temporary scalar calling
+precedence. Seven integers each carry nine little-endian ASCII bytes, with a separate
+length and zero padding. This packed base-128 input is a temporary scalar calling
 convention. Invalid input returns a negative offset diagnostic. The tests
 compare valid results against both independent expected values and the C
 Pratt parser and exercise unseen native inputs. The production driver
@@ -239,6 +240,6 @@ supports up to 64 struct types with nonempty int or bool fields. Nested
 structs, field mutation and aggregate function boundaries remain unsupported.
 
 The parser fixture constructs Span values and stores expression nodes in
-a local eight-entry arena. Children precede parents. Once parsing has
+a local 63-entry arena. Children precede parents. Once parsing has
 consumed every span, evaluation reuses the byte buffer for results and
 checks child IDs before reading them.
