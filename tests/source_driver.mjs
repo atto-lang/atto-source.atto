@@ -62,6 +62,17 @@ const unit = expr => 'pub fnc main(): int { return '+expr+'; }';
 const fn = 'fnc sub(int x,int y): int { return x-y; }';
 const locals=body=>'pub fnc main(): int { '+body+' }';
 const good = [
+    [locals('let x=0; let y=0; while x<6 {set x=x+1; set y=y+x;} return y;'),21n],
+    [locals('let x=0; while x<5 {set x=x+1; set x=x+1;} return x;'),6n],
+    [locals('let i=0; let s=0; while i<3 {let j=0; while j<4 {set j=j+1; if j eq 2 do continue; fi if j eq 4 {break;} set s=s+j;} set i=i+1;} return s;'),12n],
+    [locals('let x=0; while true {set x=x+1; if x eq 42 do break; fi continue; set x=1;} return x;'),42n],
+    [locals('let x=5; ifnot false {let x=x+1; set x=x+1;} else {set x=1;} return x;'),5n],
+    [locals('let x=0; unless true do set x=5; else set x=7; fi return x;'),7n],
+    [locals('let x=0; while x<4096 {set x=x+1; continue;} return x;'),4096n],
+    [locals('let x=0; while true {break; set x=9223372036854775807+1;} return x;'),0n],
+    [locals('let x=0; while x<3 {const old=x; set x=x+1; if old eq 1 {continue;}} return x;'),3n],
+    [locals('let x=0; while x<2 {let y=0; while true {set y=y+1; break;} set x=x+y;} return x;'),2n],
+    [locals('let x=0; if true {set x=42;} else {set x=9223372036854775807+1;} return x;'),42n],
     [locals('let x=0; while x < 42 { set x=x+1; } return x;'),42n],
     [locals('let x=7; while false { set x=9223372036854775807+1; } return x;'),7n],
     [locals('let x=1; const old=x; while x<4 {set x=x+1;} while x>2 {set x=x-1;} return old+x;'),3n],
@@ -181,6 +192,38 @@ int main(int argc, char **argv) {
         assert.equal(spawnSync(exe,['0','4097'],{timeout:5000}).signal,'SIGILL');
     }
     console.log('Loop runtime probe passed at -O0 and -O2');
+    const nested=driverRun('--program',`fnc walk(int a,int b): int {
+        let i=0; let sum=0;
+        while i<a {
+            set i=i+1;
+            if i eq 2 do continue; fi
+            let j=0;
+            while j<b {
+                set j=j+1;
+                if j eq 2 {continue;}
+                if j>4 {break;}
+                set sum=sum+i*j;
+            }
+        }
+        return sum;
+    }`+unit('walk(1,1)'));
+    assert.equal(nested.status,0,nested.stderr.toString());
+    writeFileSync(file,nested.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
+        '\ndefine i64 @probe('+wrapper);
+    for(const level of ['-O0','-O2']) {
+        const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
+        assert.equal(build.status,0,build.stderr.toString());
+        for(const [a,b] of [[0,7],[3,0],[1,1],[3,2],[4,8],[17,5],[4096,1]]) {
+            let want=0;
+            for(let i=1;i<=a;i++) if(i!==2)
+                for(let j=1;j<=Math.min(b,4);j++) if(j!==2) want+=i*j;
+            const r=spawnSync(exe,[String(a),String(b)],{timeout:5000});
+            assert.equal(r.status,0);
+            assert.equal(r.stdout.toString(),String(want));
+        }
+        assert.equal(spawnSync(exe,['4097','0'],{timeout:5000}).signal,'SIGILL');
+    }
+    console.log('Nested transfer probe passed at -O0 and -O2');
 
 }
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
@@ -221,12 +264,20 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [locals('break; return 1;'),-59],[locals('if true do continue; fi return 0;'),-59],
+    [locals('while true {continue;} return 0;'),-50],
+    [locals('while false {let x=1;} return x;'),-53],
+    [locals('let x=1; if false {set x=false;} return x;'),-58],
+    [locals('if true {const a=3;} else {const b=a;} return 0;'),-53],
+    [locals('while true {break; set missing=0;} return 0;'),-57],
+    [locals('if 3 { } return 0;'),-58],
+    [locals('while false {'.repeat(33)+'}'.repeat(33)+'return 1;'),-50],
     [locals('let x=0; while x<4097 {set x=x+1;} return x;'),-50],
     [locals('let x=0; while true {set x=x;} return x;'),-50],
     [locals('let x=0; while x {set x=1;} return x;'),-58],
     [locals('let x=0; while false {set x=true;} return x;'),-58],
     [locals('val x=0; while false {set x=1;} return x;'),-57],
-    [locals('let x=0; while true {set x=1;set x=2;} return x;'),-40],
+    [locals('let x=0; while true {set x=1;set x=2;} return x;'),-50],
     [locals('let x=9223372036854775807; while true {set x=x+1;} return x;'),-52],
     [unit('if 1 then 2 else 3 fi'),-58],
     [unit('if true then 2 else false fi'),-58],
@@ -250,7 +301,7 @@ const bad=[
     [locals('let x=x+1; return x;'),-53],
     [locals('let x=1; set x=9223372036854775807+1; return 0;'),-52],
     [locals('const x: bool=1; return x;'),-58],
-    [locals('let x=1; '+'set x=x+1; '.repeat(64)+'return x;'),-50],
+    [locals('let x=1; '+'let x=x+1; '.repeat(64)+'return x;'),-50],
     [unit('9223372036854775808'),-52],[unit('9223372036854775807+1'),-52],
     [unit('-9223372036854775808-1'),-52],[unit('3037000500*3037000500'),-52],
     [unit('-(-9223372036854775808)'),-52],[unit('1 2'),-40],

@@ -43,7 +43,7 @@ static Token next_token(Source src, size_t *cursor, int wide) {
             (pending ? kind != pending : kind != b))
             return (Token){-43,start,pos};
         *cursor = end;
-        if (kind == 1 && end-start <= 6) {
+        if (kind == 1 && end-start <= (wide ? 8u : 6u)) {
             int64_t word = 0;
             for (size_t i=start; i<end; ++i) word = word*128 + src.bytes[i];
             kind = (int)(wide ? seed_program_word(word) : seed_unit_word(word));
