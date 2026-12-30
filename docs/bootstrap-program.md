@@ -187,3 +187,17 @@ by -1 overflows (-52), while its remainder is exactly zero. Both paths
 guard this pair before executing C or LLVM signed division or remainder.
 Stage 0 rejects evaluated failures before publication and traps on native
 runtime failures. Catchable guest arithmetic errors remain future work.
+
+### Boolean expressions
+
+The program profile accepts !, && and || in descending precedence, with
+comparisons tighter than &&. Both sides must be bool even if the right
+operand is skipped. The evaluator and LLVM use the existing conditional
+nodes to evaluate only reached operands. Statement conditionals also
+accept then ... fi. Double slash starts a line comment.
+
+And and Or short-circuit left to right. Xor evaluates every operand and
+computes odd parity. These three names are reserved for reductions in
+this subset. Supply at least two scalar booleans or one bracketed pack of
+Boolean literals. Empty packs yield true for And and false for Or and Xor.
+Literal packs are folded during parsing and require no runtime storage.

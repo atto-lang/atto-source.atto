@@ -1,5 +1,7 @@
 // Left-associative infix operators. Zero ends the current expression.
 pub fnc seed_infix_power(int kind): int {
+    if kind eq 156 then return 3; fi
+    if kind eq 157 then return 2; fi
     if kind eq 60 then return 6; fi
     if kind eq 62 then return 6; fi
     if kind eq 149 then return 6; fi
@@ -31,16 +33,25 @@ pub fnc seed_sleb_tail(int value): int {
     return value >> 7;
 }
 
+fnc program_delimiter(int b): int {
+    if b eq 33 then return 1; fi
+    if b eq 38 then return 1; fi
+    if b eq 46 then return 1; fi
+    if b eq 47 then return 1; fi
+    if b eq 60 then return 1; fi
+    if b eq 61 then return 1; fi
+    if b eq 62 then return 1; fi
+    if b eq 64 then return 1; fi
+    if b eq 91 then return 1; fi
+    if b eq 93 then return 1; fi
+    if b eq 124 then return 1; fi
+    return 0;
+}
+
 // The legacy single-expression scanner stays unchanged. In the wider
 // profile @ is a delimiter, even when it touches the following name.
 pub fnc seed_program_step(int start, int cursor, int pending, int b): int {
-    if b < 60 then
-        if b neq 46 then
-            if b neq 47 then return seed_lex_step(start, cursor, pending, b); fi
-        fi
-    fi
-    if b > 64 then return seed_lex_step(start, cursor, pending, b); fi
-    if b eq 63 then return -1; fi
+    if program_delimiter(b) eq 0 then return seed_lex_step(start, cursor, pending, b); fi
     val step: int = seed_lex_step(start, cursor, pending, 59);
     if step < 0 then return step; fi
     if pending neq 0 then return step; fi
