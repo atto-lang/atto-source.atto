@@ -12,19 +12,19 @@ echo "$?"  # 42
 
 The no-flag mode retains the original scalar profile. In --program mode the
 source must define a public zero-argument main and may define helper functions
-before or after it. Parameters and results require int. Each body has zero
-or more sequential const bindings (optional int annotation), then one return.
+before or after it. Helpers accept int or bool parameters and results. Each body has zero
+or more statements and one final return.
 Expressions support decimal literals, lexical names, calls, groups, unary
 plus and minus, and left-associative +, - and * with multiplication first.
-A direct negative decimal can spell the signed minimum. There are no effects,
-branches, assignments or implicit conversions. Function names must be unique.
+A direct negative decimal can spell the signed minimum. There are no implicit conversions. Function names must be unique.
 A local binding hides a same-named function. Calls are checked for existence
 and arity even in unused helpers. Executed recursion is rejected.
 
 The adapter evaluates the closed program with checked signed 64-bit operations
 before emission to reject invalid input. The --program backend independently
 walks the AST in postorder. Each function gets an internal LLVM definition,
-with parameters and local aliases in SSA form. Calls use the resolved function
+with SSA parameters and fixed aliases. Mutable cells are allocated once per
+function invocation, even for declarations in loops. Calls use the resolved function
 index. Add, subtract, multiply and negation use signed overflow intrinsics and
 trap on overflow. The evaluated value is used only for --sleb output.
 The generated LLVM atto_entry returns the full result. The operating system
@@ -42,9 +42,9 @@ Input rejection produces a JSON byte span on stderr and no stdout.
 | -54 | Invalid argument count |
 | -55 | Recursive evaluation |
 
-Limits per input are 65536 bytes, 8192 expression nodes, 64 functions,
+Limits per input are 65536 bytes, 8192 expression and statement nodes, 64 functions,
 8 arguments, 64 slots per function including parameters, a depth limit
-of 96 and 100000 evaluated nodes. Each process handles one input.
+of 96 and 100000 evaluator steps. Each process handles one input.
 
 Atto supplies the scanner, keyword codes, operator precedence and signed
 LEB128 group encoding. The temporary C adapter owns the Pratt parser, typed
@@ -72,10 +72,9 @@ for integers.
 A second let in the same scope shadows a let. The initializer reads the old
 environment. Explicit set x = expr replaces a let, while bare assignment
 is rejected. Mixed qualifier collisions are conservatively rejected.
-Parameters are fixed. Each local version, including a set, consumes one of
-64 slots. Code -57 denotes replacement of a fixed or missing name. An
+Parameters are fixed. Each declaration consumes a slot. A set reuses the existing slot. Code -57 denotes replacement of a fixed or missing name. An
 earlier initializer still executes if its result is subsequently shadowed.
-The profile does not implement set!, nested scopes or reference types.
+The profile does not implement set! or reference types.
 
 ## Boolean values and conditional expressions
 
@@ -100,27 +99,37 @@ evaluator evaluates the predicate once, then only the selected arm.
 ifnot and unless reverse the branch decision. The LLVM emitter branches
 to distinct blocks and merges through phi. Dedicated exit blocks preserve
 predecessors when an arm contains another conditional. An overflow in
-an unselected arm cannot trap. The subset excludes imperative conditional
-statements, elif, ternaries and general loops.
+an unselected arm cannot trap. The subset excludes elif and ternaries.
 
-## Bounded pretest loops
+## Imperative blocks and bounded pretest loops
 
-The Stage 0 subset accepts a brace-delimited while before the final return.
-The body must contain exactly one explicit set of a visible let. The update
-must preserve the binding type. Sequential loops are supported. Nested
-loops, additional statements, break and continue remain outside this subset.
+Use nested brace blocks for while, if, ifnot and unless. A conditional
+statement can also use the form `if condition do ... else ... fi`.
+The else arm is optional. The body admits local declarations, multiple
+sequential set operations, conditionals and nested loops. Block names
+expire at the closing delimiter. Writes to visible outer let bindings
+persist. The block nesting limit is 32.
 
 ```atto
 pub fnc main(): int {
-    let x = 0;
-    while x < 42 { set x = x + 1; }
-    return x;
+    let i = 0;
+    let sum = 0;
+    while i < 10 {
+        set i = i + 1;
+        if i eq 2 do continue; fi
+        if i > 5 { break; }
+        set sum = sum + i;
+    }
+    return sum;
 }
 ```
 
-The predicate must be bool and runs before each iteration, including the
-first. It can stop the loop after exactly 4096 iterations. Attempting a
-4097th update fails with -50 during closed evaluation and traps in native
-code. The overall evaluator work limit also applies. The compiled function
-uses a separate counter per loop invocation. Both paths take their bound
-from seed_loop_limit in bootstrap_program.atto.
+This returns 13. A break exits the nearest loop and a continue transfers
+to its latch. Either transfer outside a loop fails with -59. Skipped
+statements are still type-checked. A while predicate must be bool and
+is evaluated before each iteration. Each loop invocation has a separate
+4096-entry limit, including iterations ending in continue. A false test
+after entry 4096 succeeds. Attempting entry 4097 fails with -50 during
+closed evaluation and traps in native code. The evaluator also enforces
+an overall work limit. The runtime bound is per loop, not a global limit
+on nested work. Early returns and unbraced while bodies are unsupported.

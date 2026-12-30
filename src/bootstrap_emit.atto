@@ -210,7 +210,7 @@ fnc ir_join(int id, int yes_id, int no_id): int {
 
 // Explicit preheader and latch let nested predicates and updates
 // terminate in arbitrary blocks without changing phi predecessors.
-fnc ir_loop_begin(int id, int initial): int {
+fnc ir_loop_begin(int id): int {
     stdio.print("  br label %pre");
     stdio.println(id);
     stdio.print("pre");
@@ -221,17 +221,6 @@ fnc ir_loop_begin(int id, int initial): int {
     stdio.print("head");
     stdio.print(id);
     stdio.println(":");
-    stdio.print("  %v");
-    stdio.print(id);
-    stdio.print(" = phi i64 [ %v");
-    stdio.print(initial);
-    stdio.print(", %pre");
-    stdio.print(id);
-    stdio.print(" ], [ %next");
-    stdio.print(id);
-    stdio.print(", %back");
-    stdio.print(id);
-    stdio.println(" ]");
     stdio.print("  %count");
     stdio.print(id);
     stdio.print(" = phi i64 [ 0, %pre");
@@ -282,16 +271,12 @@ fnc ir_loop_check(int id, int predicate_id, int limit): int {
     return 0;
 }
 
-fnc ir_loop_end(int id, int updated): int {
+fnc ir_loop_end(int id): int {
     stdio.print("  br label %back");
     stdio.println(id);
     stdio.print("back");
     stdio.print(id);
     stdio.println(":");
-    stdio.print("  %next");
-    stdio.print(id);
-    stdio.print(" = add i64 0, %v");
-    stdio.println(updated);
     stdio.print("  %inc");
     stdio.print(id);
     stdio.print(" = add i64 1, %count");
@@ -299,6 +284,57 @@ fnc ir_loop_end(int id, int updated): int {
     stdio.print("  br label %head");
     stdio.println(id);
     stdio.print("done");
+    stdio.print(id);
+    stdio.println(":");
+    return 0;
+}
+
+// Hoist mutable cells to the function entry, including block locals.
+// Initializers still execute in their original block on every visit.
+fnc ir_cell(int id): int {
+    stdio.print("  %cell");
+    stdio.print(id);
+    stdio.println(" = alloca i64, align 8");
+    return 0;
+}
+
+fnc ir_load(int id, int cell): int {
+    stdio.print("  %v");
+    stdio.print(id);
+    stdio.print(" = load i64, ptr %cell");
+    stdio.print(cell);
+    stdio.println(", align 8");
+    return 0;
+}
+
+fnc ir_store(int cell, int value): int {
+    stdio.print("  store i64 %v");
+    stdio.print(value);
+    stdio.print(", ptr %cell");
+    stdio.print(cell);
+    stdio.println(", align 8");
+    return 0;
+}
+
+// Later source statements remain type-checked. Start an unreachable
+// block after the terminator so subsequent IR stays well formed.
+fnc ir_transfer(int op, int id, int site): int {
+    if op eq 27 then
+        stdio.print("  br label %done");
+    else
+        stdio.print("  br label %back");
+    fi
+    stdio.println(id);
+    stdio.print("after");
+    stdio.print(site);
+    stdio.println(":");
+    return 0;
+}
+
+fnc ir_statement_join(int id): int {
+    stdio.print("  br label %join");
+    stdio.println(id);
+    stdio.print("join");
     stdio.print(id);
     stdio.println(":");
     return 0;
@@ -321,9 +357,15 @@ pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 18 then return ir_branch(a, b, c); fi
     if op eq 19 then return ir_else(a); fi
     if op eq 20 then return ir_join(a, b, c); fi
-    if op eq 21 then return ir_loop_begin(a, b); fi
+    if op eq 21 then return ir_loop_begin(a); fi
     if op eq 22 then return ir_loop_check(a, b, c); fi
-    if op eq 23 then return ir_loop_end(a, b); fi
+    if op eq 23 then return ir_loop_end(a); fi
+    if op eq 24 then return ir_cell(a); fi
+    if op eq 25 then return ir_load(a, b); fi
+    if op eq 26 then return ir_store(a, b); fi
+    if op eq 27 then return ir_transfer(op, a, b); fi
+    if op eq 28 then return ir_transfer(op, a, b); fi
+    if op eq 29 then return ir_statement_join(a); fi
     if op < 12 then return -1; fi
     if op < 18 then return ir_compare(op, a, b, c); fi
     return -1;

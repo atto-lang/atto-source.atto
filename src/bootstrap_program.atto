@@ -62,6 +62,9 @@ pub fnc seed_program_word(int word): int {
     if word eq 1815281 then return 148; fi // neq
     if word eq 4049845451251 then return 151; fi // unless
     if word eq 32163657317 then return 152; fi // while
+    if word eq 26547417323 then return 153; fi // break
+    if word eq 56224039483194085 then return 154; fi // continue
+    if word eq 12911 then return 155; fi // do
     return seed_unit_word(word);
 }
 
@@ -111,4 +114,14 @@ pub fnc seed_arm_type(int predicate, int yes_type, int no_type): int {
 // The adapter and generated code use the same body-entry limit.
 pub fnc seed_loop_limit(): int {
     return 4096;
+}
+
+// A false pretest exits even after the last permitted iteration.
+// Continue returns to this pretest without resetting the budget.
+pub fnc seed_loop_admit(int predicate, int count): int {
+    if count < 0 then return -50; fi
+    if predicate eq 0 then return 0; fi
+    if predicate neq 1 then return -58; fi
+    if count > seed_loop_limit() - 1 then return -50; fi
+    return 1;
 }

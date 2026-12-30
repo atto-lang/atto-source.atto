@@ -8,17 +8,18 @@ extern int64_t seed_binding_mode(int64_t,int64_t);
 extern int64_t seed_binary_type(int64_t,int64_t,int64_t);
 extern int64_t seed_arm_type(int64_t,int64_t,int64_t);
 extern int64_t seed_loop_limit(void);
+extern int64_t seed_loop_admit(int64_t,int64_t);
 extern int publish_module(void);
 extern int64_t seed_emit_llvm(int64_t,int64_t,int64_t,int64_t);
 extern int64_t seed_infix_power(int64_t);
 extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
 
-enum { FUNCTIONS=64, SLOTS=64, ARGS=8, NODES=8192, DEPTH=96, WORK=100000 };
-typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT } Op;
+enum { FUNCTIONS=64, SLOTS=64, ARGS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
+typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN } Op;
 typedef enum { INFER, I64, BOOL } Type;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
-       IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K };
+       IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K, BREAK_K, CONTINUE_K, DO_K };
 typedef struct {
     Op op;
     Type type;
@@ -30,7 +31,7 @@ typedef struct {
     Token name, names[SLOTS];
     int arity, count, init[SLOTS], mode[SLOTS], result;
     Type types[SLOTS], returns;
-    int previous[SLOTS];
+    int first, hidden[SLOTS];
     int visiting;
 } Function;
 typedef struct {
@@ -74,13 +75,12 @@ static int node(Program *p, Expr e) {
     return p->used++;
 }
 static int lookup(Program *p,Function *f,Token t) {
-    for(int i=f->count-1;i>=0;i--) if(same(p,t,f->names[i])) return i;
+    for(int i=f->count-1;i>=0;i--) if(!f->hidden[i] && same(p,t,f->names[i])) return i;
     return -1;
 }
 static void bind_slot(Program *p,Function *f,Token t,int init,int mode) {
     if(f->count==SLOTS) fail_at(p,t,-50);
     if(init<0 && lookup(p,f,t)>=0) fail_at(p,t,-51);
-    f->previous[f->count]=-1;
     f->mode[f->count]=mode;
     f->names[f->count]=t;
     f->init[f->count++]=init;
@@ -186,35 +186,67 @@ static void local_statement(Program *p, Function *f) {
     int mode=(int)seed_binding_mode(kw==BOOL_TYPE?INT_TYPE:kw,old<0 ? 0 : f->mode[old]);
     if(mode<0) fail_at(p,name,mode);
     take(p,'=');
-    // Parse against the previous environment. Both shadowing and explicit
-    // replacement create a fresh SSA version after evaluating the RHS.
+    // A declaration sees the previous environment. A set writes only
+    // after evaluation, and never installs a new lexical name.
     int init=expression(p,f,1,0);
     take(p,';');
+    if(kw==SET) {
+        node(p,(Expr){.op=WRITE,.at=name,.slot=old,.left=init});
+        return;
+    }
     bind_slot(p,f,name,init,mode);
     f->types[f->count-1]=typed;
-    if(kw==SET) f->previous[f->count-1]=old;
+    node(p,(Expr){.op=INIT,.at=name,.slot=f->count-1,.left=init});
 }
 
-// A loop updates exactly one visible let. The post-loop binding gets
-// its own slot. Its old version remains available to earlier aliases.
-static void while_statement(Program *p, Function *f) {
-    Token start=take(p,WHILE_K);
-    int head=node(p,(Expr){.op=LOOP_HEAD,.at=start});
-    int cond=expression(p,f,1,0);
-    node(p,(Expr){.op=LOOP_TEST,.at=start,.left=cond,.slot=head});
-    take(p,'{');
-    take(p,SET);
-    Token name=take(p,1);
-    int old=lookup(p,f,name);
-    if(old<0 || seed_binding_mode(SET,f->mode[old])!=2) fail_at(p,name,-57);
-    take(p,'=');
-    int update=expression(p,f,1,0);
-    take(p,';');
-    take(p,'}');
-    int end=node(p,(Expr){.op=LOOP_RESULT,.at=start,.left=cond,.right=update,.slot=old});
-    p->nodes[head].slot=old;
-    bind_slot(p,f,name,end,2);
-    f->previous[f->count-1]=old;
+// Statements are interleaved with postorder expression trees. Jump targets
+// are patched once, after parsing each block. A loop index is lexical.
+static void statements(Program *p,Function *f,int depth,int loop) {
+    if(depth>BLOCKS) fail_at(p,p->tok,-50);
+    int first=f->count;
+    for(;;) {
+        Token t=p->tok;
+        if(t.kind==WHILE_K) {
+            advance(p);
+            int head=node(p,(Expr){.op=LOOP_HEAD,.at=t,.slot=depth});
+            int cond=expression(p,f,1,0);
+            node(p,(Expr){.op=LOOP_TEST,.at=t,.left=cond,.slot=head});
+            if(p->tok.kind==DO_K) advance(p);
+            take(p,'{');
+            statements(p,f,depth+1,head);
+            take(p,'}');
+            int end=node(p,(Expr){.op=LOOP_RESULT,.at=t,.slot=head});
+            p->nodes[head].right=end;
+        } else if(t.kind==IF_K || t.kind==IFNOT_K || t.kind==UNLESS_K) {
+            advance(p);
+            int cond=expression(p,f,1,0);
+            int br=node(p,(Expr){.op=STMT_IF,.at=t,.left=cond});
+            int braces=p->tok.kind=='{';
+            take(p,braces?'{':DO_K);
+            statements(p,f,depth+1,loop);
+            if(braces) take(p,'}');
+            int mid=node(p,(Expr){.op=STMT_ELSE,.at=t,.slot=br});
+            p->nodes[br].right=mid;
+            if(p->tok.kind==ELSE_K) {
+                advance(p);
+                if(braces) take(p,'{');
+                statements(p,f,depth+1,loop);
+                if(braces) take(p,'}');
+            }
+            if(!braces) take(p,FI_K);
+            int end=node(p,(Expr){.op=END_IF,.at=t,.slot=br});
+            p->nodes[mid].right=end;
+        } else if(t.kind==BREAK_K || t.kind==CONTINUE_K) {
+            if(loop<0) fail_at(p,t,-59);
+            advance(p);
+            take(p,';');
+            node(p,(Expr){.op=t.kind==BREAK_K?STOP:AGAIN,.at=t,.slot=loop});
+        } else if(t.kind==FIXED || t.kind==LET || t.kind==VAL ||
+                  t.kind==BOOL_TYPE || t.kind=='@' || t.kind==INT_TYPE || t.kind==SET) {
+            local_statement(p,f);
+        } else break;
+    }
+    if(depth) for(int i=first;i<f->count;i++) f->hidden[i]=1;
 }
 
 static void declaration(Program *p) {
@@ -242,12 +274,8 @@ static void declaration(Program *p) {
     take(p,')'); take(p,':'); f->returns=scalar_type(p);
     if(f->name.kind==130 && f->returns!=I64) fail_at(p,f->name,-58);
     take(p,'{');
-    while(p->tok.kind==FIXED || p->tok.kind==LET || p->tok.kind==VAL ||
-          p->tok.kind==BOOL_TYPE || p->tok.kind=='@' || p->tok.kind==INT_TYPE ||
-          p->tok.kind==SET || p->tok.kind==WHILE_K) {
-        if(p->tok.kind==WHILE_K) while_statement(p,f);
-        else local_statement(p,f);
-    }
+    f->first=p->used;
+    statements(p,f,0,-1);
     take(p,132);
     f->result=expression(p,f,1,0);
     take(p,';'); take(p,'}');
@@ -285,9 +313,13 @@ static void check_types(Program *p) {
                 case ADD: case SUB: case MUL: case COMPARE:
                     type=(int)seed_binary_type(e->at.kind,n[e->left].type,n[e->right].type);
                     break;
-                case LOOP_RESULT:
-                    type=(int)seed_arm_type(n[e->left].type,n[e->right].type,f->types[e->slot]);
+                case LOOP_TEST: case STMT_IF:
+                    if(n[e->left].type!=BOOL) fail_at(p,e->at,-58);
                     break;
+                case WRITE:
+                    if(n[e->left].type!=f->types[e->slot]) fail_at(p,e->at,-58);
+                    break;
+                case INIT: case STMT_ELSE: case END_IF: case STOP: case AGAIN: break;
                 case CHOOSE:
                     type=(int)seed_arm_type(n[e->slot].type,n[e->left].type,n[e->right].type);
                     break;
@@ -298,13 +330,12 @@ static void check_types(Program *p) {
                     type=callee->returns;
                     break;
                 }
-                case LOOP_HEAD: case LOOP_TEST: case LITERAL: case BRANCH: case ALTERNATE: break;
+                case LOOP_HEAD: case LOOP_RESULT: case LITERAL: case BRANCH: case ALTERNATE: break;
                 }
                 if(type!=I64 && type!=BOOL) fail_at(p,e->at,-58);
                 e->type=(Type)type;
             }
             Type want=j==f->count ? f->returns : f->types[j];
-            if(j<f->count && f->previous[j]>=0) want=f->types[f->previous[j]];
             if(want && want!=n[root].type) fail_at(p,n[root].at,-58);
             if(j<f->count) f->types[j]=n[root].type;
         }
@@ -321,17 +352,6 @@ static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
         int64_t args[ARGS];
         for(int i=0;i<e->argc;i++) args[i]=evaluate(p,e->args[i],slots,depth+1);
         return invoke(p,e->slot,args,depth+1);
-    }
-    if(e->op==LOOP_RESULT) {
-        int64_t saved=slots[e->slot];
-        int64_t remaining=seed_loop_limit();
-        while(evaluate(p,e->left,slots,depth+1)) {
-            if(remaining--<=0) fail_at(p,e->at,-50);
-            slots[e->slot]=evaluate(p,e->right,slots,depth+1);
-        }
-        int64_t result=slots[e->slot];
-        slots[e->slot]=saved;
-        return result;
     }
     if(e->op==CHOOSE) {
         int yes=evaluate(p,e->slot,slots,depth+1)!=0;
@@ -368,7 +388,32 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
     f->visiting=1;
     int64_t slots[SLOTS];
     for(int i=0;i<f->arity;i++) slots[i]=args[i];
-    for(int i=f->arity;i<f->count;i++) slots[i]=evaluate(p,f->init[i],slots,depth);
+    int counts[BLOCKS]={0};
+    for(int pc=f->first;pc<f->result;pc++) {
+        const Expr *e=&p->nodes[pc];
+        if(--p->fuel<0) fail_at(p,e->at,-50);
+        switch(e->op) {
+        case INIT: case WRITE:
+            slots[e->slot]=evaluate(p,e->left,slots,depth);
+            break;
+        case LOOP_HEAD: counts[e->slot]=0; break;
+        case LOOP_TEST: {
+            const Expr *head=&p->nodes[e->slot];
+            int ok=(int)seed_loop_admit(evaluate(p,e->left,slots,depth),counts[head->slot]);
+            if(ok<0) fail_at(p,e->at,ok);
+            if(!ok) pc=head->right;
+            else counts[head->slot]++;
+            break;
+        }
+        case STOP: pc=p->nodes[e->slot].right; break;
+        case AGAIN: case LOOP_RESULT: pc=e->slot; break;
+        case STMT_IF:
+            if((evaluate(p,e->left,slots,depth)!=0)==(e->at.kind!=IF_K)) pc=e->right;
+            break;
+        case STMT_ELSE: pc=e->right; break;
+        default: break; // Expressions run only through their statement roots.
+        }
+    }
     int64_t v=evaluate(p,f->result,slots,depth);
     f->visiting=0;
     return v;
@@ -377,7 +422,8 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
 enum EmitEvent {
     PRELUDE, BEGIN_FN, ARGUMENT, BODY, CONSTANT, PLUS, MINUS, TIMES,
     BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY, CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE,
-    CMP_GE, IF_START, IF_ELSE, IF_JOIN, LOOP_BEGIN, LOOP_CHECK, LOOP_END
+    CMP_GE, IF_START, IF_ELSE, IF_JOIN, LOOP_BEGIN, LOOP_CHECK, LOOP_END, CELL, READ_CELL, WRITE_CELL,
+    EXIT_LOOP, REPEAT_LOOP, STMT_JOIN
 };
 
 static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
@@ -393,32 +439,32 @@ static void lower_module(Program *p) {
     emit(p,PRELUDE,0,0,0);
     for(int id=0;id<p->nf;id++) {
         const Function *f=&p->fn[id];
-        int active=-1, phi=-1;
         emit(p,BEGIN_FN,id,0,0);
         for(int j=0;j<f->arity;j++) emit(p,ARGUMENT,j,j,0);
         emit(p,BODY,0,0,0);
+        for(int j=f->arity;j<f->count;j++)
+            if(f->mode[j]==2) emit(p,CELL,j,0,0);
         for(;cursor<=f->result;cursor++) {
             const Expr *e=&p->nodes[cursor];
             int dst=ref[cursor]=ARGS+cursor;
             switch(e->op) {
             case LITERAL: emit(p,CONSTANT,dst,e->value,0); break;
             case NAME:
-                if(e->slot==active) { ref[cursor]=phi; break; }
-                ref[cursor]=e->slot<f->arity ? e->slot : ref[f->init[e->slot]];
+                if(f->mode[e->slot]==2) emit(p,READ_CELL,dst,e->slot,0);
+                else ref[cursor]=e->slot<f->arity ? e->slot : ref[f->init[e->slot]];
                 break;
-            case LOOP_HEAD:
-                active=e->slot;
-                phi=dst;
-                emit(p,LOOP_BEGIN,phi,ref[f->init[active]],0);
+            case INIT: case WRITE:
+                if(f->mode[e->slot]==2) emit(p,WRITE_CELL,e->slot,ref[e->left],0);
                 break;
-            case LOOP_TEST:
-                emit(p,LOOP_CHECK,phi,ref[e->left],seed_loop_limit());
+            case LOOP_HEAD: emit(p,LOOP_BEGIN,dst,0,0); break;
+            case LOOP_TEST: emit(p,LOOP_CHECK,ARGS+e->slot,ref[e->left],seed_loop_limit()); break;
+            case LOOP_RESULT: emit(p,LOOP_END,ARGS+e->slot,0,0); break;
+            case STOP: case AGAIN:
+                emit(p,e->op==STOP?EXIT_LOOP:REPEAT_LOOP,ARGS+e->slot,dst,0);
                 break;
-            case LOOP_RESULT:
-                emit(p,LOOP_END,phi,ref[e->right],0);
-                ref[cursor]=phi;
-                active=-1;
-                break;
+            case STMT_IF: emit(p,IF_START,dst,ref[e->left],e->at.kind!=IF_K); break;
+            case STMT_ELSE: emit(p,IF_ELSE,ARGS+e->slot,0,0); break;
+            case END_IF: emit(p,STMT_JOIN,ARGS+e->slot,0,0); break;
             case POSITIVE: ref[cursor]=ref[e->left]; break;
             case COMPARE: {
                 int k=e->at.kind;
