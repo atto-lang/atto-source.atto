@@ -7,6 +7,7 @@
 extern int64_t seed_binding_mode(int64_t,int64_t);
 extern int64_t seed_binary_type(int64_t,int64_t,int64_t);
 extern int64_t seed_arm_type(int64_t,int64_t,int64_t);
+extern int64_t seed_loop_limit(void);
 extern int publish_module(void);
 extern int64_t seed_emit_llvm(int64_t,int64_t,int64_t,int64_t);
 extern int64_t seed_infix_power(int64_t);
@@ -14,10 +15,10 @@ extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
 
 enum { FUNCTIONS=64, SLOTS=64, ARGS=8, NODES=8192, DEPTH=96, WORK=100000 };
-typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE } Op;
+typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT } Op;
 typedef enum { INFER, I64, BOOL } Type;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
-       IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K };
+       IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K };
 typedef struct {
     Op op;
     Type type;
@@ -194,6 +195,28 @@ static void local_statement(Program *p, Function *f) {
     if(kw==SET) f->previous[f->count-1]=old;
 }
 
+// A loop updates exactly one visible let. The post-loop binding gets
+// its own slot. Its old version remains available to earlier aliases.
+static void while_statement(Program *p, Function *f) {
+    Token start=take(p,WHILE_K);
+    int head=node(p,(Expr){.op=LOOP_HEAD,.at=start});
+    int cond=expression(p,f,1,0);
+    node(p,(Expr){.op=LOOP_TEST,.at=start,.left=cond,.slot=head});
+    take(p,'{');
+    take(p,SET);
+    Token name=take(p,1);
+    int old=lookup(p,f,name);
+    if(old<0 || seed_binding_mode(SET,f->mode[old])!=2) fail_at(p,name,-57);
+    take(p,'=');
+    int update=expression(p,f,1,0);
+    take(p,';');
+    take(p,'}');
+    int end=node(p,(Expr){.op=LOOP_RESULT,.at=start,.left=cond,.right=update,.slot=old});
+    p->nodes[head].slot=old;
+    bind_slot(p,f,name,end,2);
+    f->previous[f->count-1]=old;
+}
+
 static void declaration(Program *p) {
     if(p->nf==FUNCTIONS) fail_at(p,p->tok,-50);
     int visible=p->tok.kind==128;
@@ -220,8 +243,11 @@ static void declaration(Program *p) {
     if(f->name.kind==130 && f->returns!=I64) fail_at(p,f->name,-58);
     take(p,'{');
     while(p->tok.kind==FIXED || p->tok.kind==LET || p->tok.kind==VAL ||
-          p->tok.kind==BOOL_TYPE || p->tok.kind=='@' || p->tok.kind==INT_TYPE || p->tok.kind==SET)
-        local_statement(p,f);
+          p->tok.kind==BOOL_TYPE || p->tok.kind=='@' || p->tok.kind==INT_TYPE ||
+          p->tok.kind==SET || p->tok.kind==WHILE_K) {
+        if(p->tok.kind==WHILE_K) while_statement(p,f);
+        else local_statement(p,f);
+    }
     take(p,132);
     f->result=expression(p,f,1,0);
     take(p,';'); take(p,'}');
@@ -259,6 +285,9 @@ static void check_types(Program *p) {
                 case ADD: case SUB: case MUL: case COMPARE:
                     type=(int)seed_binary_type(e->at.kind,n[e->left].type,n[e->right].type);
                     break;
+                case LOOP_RESULT:
+                    type=(int)seed_arm_type(n[e->left].type,n[e->right].type,f->types[e->slot]);
+                    break;
                 case CHOOSE:
                     type=(int)seed_arm_type(n[e->slot].type,n[e->left].type,n[e->right].type);
                     break;
@@ -269,7 +298,7 @@ static void check_types(Program *p) {
                     type=callee->returns;
                     break;
                 }
-                case LITERAL: case BRANCH: case ALTERNATE: break;
+                case LOOP_HEAD: case LOOP_TEST: case LITERAL: case BRANCH: case ALTERNATE: break;
                 }
                 if(type!=I64 && type!=BOOL) fail_at(p,e->at,-58);
                 e->type=(Type)type;
@@ -292,6 +321,17 @@ static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
         int64_t args[ARGS];
         for(int i=0;i<e->argc;i++) args[i]=evaluate(p,e->args[i],slots,depth+1);
         return invoke(p,e->slot,args,depth+1);
+    }
+    if(e->op==LOOP_RESULT) {
+        int64_t saved=slots[e->slot];
+        int64_t remaining=seed_loop_limit();
+        while(evaluate(p,e->left,slots,depth+1)) {
+            if(remaining--<=0) fail_at(p,e->at,-50);
+            slots[e->slot]=evaluate(p,e->right,slots,depth+1);
+        }
+        int64_t result=slots[e->slot];
+        slots[e->slot]=saved;
+        return result;
     }
     if(e->op==CHOOSE) {
         int yes=evaluate(p,e->slot,slots,depth+1)!=0;
@@ -337,7 +377,7 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
 enum EmitEvent {
     PRELUDE, BEGIN_FN, ARGUMENT, BODY, CONSTANT, PLUS, MINUS, TIMES,
     BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY, CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE,
-    CMP_GE, IF_START, IF_ELSE, IF_JOIN
+    CMP_GE, IF_START, IF_ELSE, IF_JOIN, LOOP_BEGIN, LOOP_CHECK, LOOP_END
 };
 
 static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
@@ -353,6 +393,7 @@ static void lower_module(Program *p) {
     emit(p,PRELUDE,0,0,0);
     for(int id=0;id<p->nf;id++) {
         const Function *f=&p->fn[id];
+        int active=-1, phi=-1;
         emit(p,BEGIN_FN,id,0,0);
         for(int j=0;j<f->arity;j++) emit(p,ARGUMENT,j,j,0);
         emit(p,BODY,0,0,0);
@@ -362,7 +403,21 @@ static void lower_module(Program *p) {
             switch(e->op) {
             case LITERAL: emit(p,CONSTANT,dst,e->value,0); break;
             case NAME:
+                if(e->slot==active) { ref[cursor]=phi; break; }
                 ref[cursor]=e->slot<f->arity ? e->slot : ref[f->init[e->slot]];
+                break;
+            case LOOP_HEAD:
+                active=e->slot;
+                phi=dst;
+                emit(p,LOOP_BEGIN,phi,ref[f->init[active]],0);
+                break;
+            case LOOP_TEST:
+                emit(p,LOOP_CHECK,phi,ref[e->left],seed_loop_limit());
+                break;
+            case LOOP_RESULT:
+                emit(p,LOOP_END,phi,ref[e->right],0);
+                ref[cursor]=phi;
+                active=-1;
                 break;
             case POSITIVE: ref[cursor]=ref[e->left]; break;
             case COMPARE: {

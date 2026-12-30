@@ -101,4 +101,26 @@ ifnot and unless reverse the branch decision. The LLVM emitter branches
 to distinct blocks and merges through phi. Dedicated exit blocks preserve
 predecessors when an arm contains another conditional. An overflow in
 an unselected arm cannot trap. The subset excludes imperative conditional
-statements, elif, ternaries and loops.
+statements, elif, ternaries and general loops.
+
+## Bounded pretest loops
+
+The Stage 0 subset accepts a brace-delimited while before the final return.
+The body must contain exactly one explicit set of a visible let. The update
+must preserve the binding type. Sequential loops are supported. Nested
+loops, additional statements, break and continue remain outside this subset.
+
+```atto
+pub fnc main(): int {
+    let x = 0;
+    while x < 42 { set x = x + 1; }
+    return x;
+}
+```
+
+The predicate must be bool and runs before each iteration, including the
+first. It can stop the loop after exactly 4096 iterations. Attempting a
+4097th update fails with -50 during closed evaluation and traps in native
+code. The overall evaluator work limit also applies. The compiled function
+uses a separate counter per loop invocation. Both paths take their bound
+from seed_loop_limit in bootstrap_program.atto.
