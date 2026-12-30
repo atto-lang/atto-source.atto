@@ -16,4 +16,9 @@ trap 'rm -rf "$tmp"' EXIT
 grep '^define ' "$tmp/unit.ll"
 clang=${CLANG:-clang-15}
 "$clang" -std=c11 -Wall -Wextra -Werror -c bootstrap/source_driver.c -o "$tmp/driver.o"
-"$clang" "$tmp/driver.o" "$tmp/unit.ll" -o "$out"
+"$compiler" src/bootstrap_emit.atto > "$tmp/emit.ll"
+grep -q '^define i64 @seed_emit_llvm(' "$tmp/emit.ll"
+"${OPT:-opt-15}" -S -passes='internalize,globaldce' \
+    -internalize-public-api-list=seed_emit_llvm "$tmp/emit.ll" -o "$tmp/output.ll"
+"$clang" -std=c11 -Wall -Wextra -Werror -c bootstrap/emit_io.c -o "$tmp/io.o"
+"$clang" "$tmp/driver.o" "$tmp/io.o" "$tmp/unit.ll" "$tmp/output.ll" -o "$out"

@@ -4,6 +4,7 @@
 #include <string.h>
 #include <setjmp.h>
 
+extern int emit_program(int64_t);
 extern int64_t seed_infix_power(int64_t);
 extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
@@ -232,6 +233,6 @@ static int program(Source src,int sleb) {
             value=seed_sleb_tail(value);
         }
         if(fwrite(bytes,1,len,stdout)!=len) return EXIT_FAILURE;
-    } else if(printf("define i64 @atto_entry() {\n  ret i64 %" PRId64 "\n}\ndefine i32 @main() {\n  %%v = call i64 @atto_entry()\n  %%s = trunc i64 %%v to i32\n  ret i32 %%s\n}\n",value)<0) return EXIT_FAILURE;
+    } else if(emit_program(value)!=0) return EXIT_FAILURE;
     return fflush(stdout)==0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
