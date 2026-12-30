@@ -76,3 +76,29 @@ Parameters are fixed. Each local version, including a set, consumes one of
 64 slots. Code -57 denotes replacement of a fixed or missing name. An
 earlier initializer still executes if its result is subsequently shadowed.
 The profile does not implement set!, nested scopes or reference types.
+
+## Boolean values and conditional expressions
+
+The program profile checks int and bool locals, parameters, arguments and
+returns. The public main still returns int. A bool has a distinct source
+type and uses a canonical 0 or 1 at the internal i64 ABI. Code -58 indicates
+a type mismatch. Equality (eq, ==, neq) requires two operands of the same
+type. Ordering (<, <=, >, >=) requires integers.
+
+```atto
+fnc choose(int a, int b): int {
+    return if a < 0 then b else b + 1 fi;
+}
+pub fnc main(): int {
+    return choose(0, 41);
+}
+```
+
+The predicate must be bool. Both arms must have the same type and pass
+name resolution and type checking, even in an unused function. The
+evaluator evaluates the predicate once, then only the selected arm.
+ifnot and unless reverse the branch decision. The LLVM emitter branches
+to distinct blocks and merges through phi. Dedicated exit blocks preserve
+predecessors when an arm contains another conditional. An overflow in
+an unselected arm cannot trap. The subset excludes imperative conditional
+statements, elif, ternaries and loops.
