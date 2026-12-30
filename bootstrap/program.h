@@ -18,7 +18,7 @@ extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
 
 enum { FUNCTIONS=64, SLOTS=64, ARGS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
-typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END } Op;
+typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END } Op;
 typedef enum { INFER, I64, BOOL } Type;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
        IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K, BREAK_K, CONTINUE_K, DO_K };
@@ -131,7 +131,20 @@ static int expression(Program *p,Function *f,int min,int depth) {
     } else if(t.kind==1) {
         advance(p);
         int slot=lookup(p,f,t);
-        if(p->tok.kind=='(') {
+        if(p->tok.kind=='.') {
+            if(slot>=0 || t.end-t.start!=7 || memcmp(p->src.bytes+t.start,"Integer",7))
+                fail_at(p,t,-53);
+            advance(p);
+            Token member=take(p,1);
+            if(member.end-member.start!=3 || memcmp(p->src.bytes+member.start,"rem",3))
+                fail_at(p,member,-53);
+            take(p,'(');
+            int a=expression(p,f,1,depth+1);
+            take(p,',');
+            int b=expression(p,f,1,depth+1);
+            take(p,')');
+            lhs=node(p,(Expr){.op=REMAINDER,.at=member,.left=a,.right=b});
+        } else if(p->tok.kind=='(') {
             if(slot>=0) fail_at(p,t,-53);
             advance(p);
             Expr call={.op=CALL,.at=t};
@@ -154,7 +167,7 @@ static int expression(Program *p,Function *f,int min,int depth) {
         if(power<min) return lhs;
         advance(p);
         int rhs=expression(p,f,power+1,depth+1);
-        lhs=node(p,(Expr){.op=power<10?COMPARE:t.kind=='+'?ADD:t.kind=='-'?SUB:MUL,.at=t,.left=lhs,.right=rhs});
+        lhs=node(p,(Expr){.op=power<10?COMPARE:t.kind=='+'?ADD:t.kind=='-'?SUB:t.kind=='/'?QUOTIENT:MUL,.at=t,.left=lhs,.right=rhs});
     }
 }
 
@@ -324,8 +337,8 @@ static void check_types(Program *p) {
                 case NEGATE: case POSITIVE:
                     if(n[e->left].type!=I64) fail_at(p,e->at,-58);
                     break;
-                case ADD: case SUB: case MUL: case COMPARE:
-                    type=(int)seed_binary_type(e->at.kind,n[e->left].type,n[e->right].type);
+                case ADD: case SUB: case MUL: case QUOTIENT: case REMAINDER: case COMPARE:
+                    type=(int)seed_binary_type(e->op==REMAINDER?'/':e->at.kind,n[e->left].type,n[e->right].type);
                     break;
                 case LOOP_TEST: case STMT_IF:
                     if(n[e->left].type!=BOOL) fail_at(p,e->at,-58);
@@ -394,6 +407,14 @@ static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
         default: fail_at(p,e->at,-58);
         }
     }
+    if(e->op==QUOTIENT || e->op==REMAINDER) {
+        if(!b) fail_at(p,e->at,-60);
+        if(a==INT64_MIN && b==-1) {
+            if(e->op==REMAINDER) return 0;
+            fail_at(p,e->at,-52);
+        }
+        return e->op==QUOTIENT ? a/b : a%b;
+    }
     int overflow=e->op==ADD ? __builtin_add_overflow(a,b,&v) :
                  e->op==SUB ? __builtin_sub_overflow(a,b,&v) :
                               __builtin_mul_overflow(a,b,&v);
@@ -446,7 +467,7 @@ enum EmitEvent {
     PRELUDE, BEGIN_FN, ARGUMENT, BODY, CONSTANT, PLUS, MINUS, TIMES,
     BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY, CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE,
     CMP_GE, IF_START, IF_ELSE, IF_JOIN, LOOP_BEGIN, LOOP_CHECK, LOOP_END, CELL, READ_CELL, WRITE_CELL,
-    EXIT_LOOP, REPEAT_LOOP, STMT_JOIN, RETURN_EARLY, CLOSE_DEAD
+    EXIT_LOOP, REPEAT_LOOP, STMT_JOIN, RETURN_EARLY, CLOSE_DEAD, DIVIDE, REMAIN
 };
 
 static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
@@ -501,6 +522,9 @@ static void lower_module(Program *p) {
             case ALTERNATE: emit(p,IF_ELSE,ARGS+e->slot,0,0); break;
             case CHOOSE: emit(p,IF_JOIN,dst,ref[e->left],ref[e->right]); break;
             case NEGATE: emit(p,MINUS,dst,-1,ref[e->left]); break;
+            case QUOTIENT: case REMAINDER:
+                emit(p,e->op==QUOTIENT?DIVIDE:REMAIN,dst,ref[e->left],ref[e->right]);
+                break;
             case ADD: case SUB: case MUL:
                 emit(p,e->op==ADD?PLUS:e->op==SUB?MINUS:TIMES,
                      dst,ref[e->left],ref[e->right]);

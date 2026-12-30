@@ -1,5 +1,49 @@
 // The adapter walks the typed arena in definition order. Only integer
 // operands cross this boundary. No source spelling enters the IR.
+// Neither LLVM sdiv nor srem may execute on the signed overflow pair.
+fnc ir_checked_division(): int {
+    stdio.println("define internal i64 @divrem(i64 %a, i64 %b, i1 %rem) {");
+    stdio.println("  %zero = icmp eq i64 %b, 0");
+    stdio.println("  br i1 %zero, label %fail, label %check");
+    stdio.println("check:");
+    stdio.println("  %min = icmp eq i64 %a, -9223372036854775808");
+    stdio.println("  %neg = icmp eq i64 %b, -1");
+    stdio.println("  %pair = and i1 %min, %neg");
+    stdio.println("  br i1 %pair, label %special, label %valid");
+    stdio.println("special:");
+    stdio.println("  br i1 %rem, label %exact, label %fail");
+    stdio.println("exact:");
+    stdio.println("  ret i64 0");
+    stdio.println("fail:");
+    stdio.println("  call void @llvm.trap()");
+    stdio.println("  unreachable");
+    stdio.println("valid:");
+    stdio.println("  br i1 %rem, label %residue, label %quotient");
+    stdio.println("residue:");
+    stdio.println("  %r = srem i64 %a, %b");
+    stdio.println("  ret i64 %r");
+    stdio.println("quotient:");
+    stdio.println("  %q = sdiv i64 %a, %b");
+    stdio.println("  ret i64 %q");
+    stdio.println("}");
+    return 0;
+}
+
+fnc ir_division(int op, int id, int lhs, int rhs): int {
+    stdio.print("  %v");
+    stdio.print(id);
+    stdio.print(" = call i64 @divrem(i64 %v");
+    stdio.print(lhs);
+    stdio.print(", i64 %v");
+    stdio.print(rhs);
+    if op eq 32 then
+        stdio.println(", i1 false)");
+    else
+        stdio.println(", i1 true)");
+    fi
+    return 0;
+}
+
 fnc ir_prelude(): int {
     stdio.println("declare void @llvm.trap()");
     stdio.println("declare {i64,i1} @llvm.sadd.with.overflow.i64(i64,i64)");
@@ -15,7 +59,7 @@ fnc ir_prelude(): int {
     stdio.println("  %value = extractvalue {i64,i1} %pair, 0");
     stdio.println("  ret i64 %value");
     stdio.println("}");
-    return 0;
+    return ir_checked_division();
 }
 
 fnc ir_begin(int id): int {
@@ -389,6 +433,8 @@ pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 29 then return ir_statement_join(a); fi
     if op eq 30 then return ir_early_return(a, b); fi
     if op eq 31 then return ir_close_dead(); fi
+    if op eq 32 then return ir_division(op, a, b, c); fi
+    if op eq 33 then return ir_division(op, a, b, c); fi
     if op < 12 then return -1; fi
     if op < 18 then return ir_compare(op, a, b, c); fi
     return -1;

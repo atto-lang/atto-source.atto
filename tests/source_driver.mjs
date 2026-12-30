@@ -65,6 +65,12 @@ const down='fnc down(int n): int {if n eq 0 {return 0;} let x=n; let y=down(n-1)
 const parity='fnc even(int n): bool {if n eq 0 {return true;} return odd(n-1);}'+
     'fnc odd(int n): bool {if n eq 0 {return false;} return even(n-1);}';
 const good = [
+    [unit('1/2'),0n],[unit('-7/3'),-2n],[unit('7/-3'),-2n],
+    [unit('2+20/3*4'),26n],[unit('20/3/2'),3n],
+    [unit('Integer.rem(-7,3)'),-1n],[unit('Integer.rem(7,-3)'),1n],
+    [unit('Integer.rem(-9223372036854775808,-1)'),0n],
+    [unit('if false then 1/0 else Integer.rem(18/2,5) fi'),4n],
+    [unit('if true then 42 else Integer.rem(1,0) fi'),42n],
     [unit('down(63)+down(63)')+down,4032n],
     [unit('if odd(63) then 42 else 0 fi')+parity,42n],
     [unit('fib(10)')+'fnc fib(int n):int {if n<2 {return n;} return fib(n-1)+fib(n-2);}',55n],
@@ -287,6 +293,27 @@ int main(int argc, char **argv) {
         }
     }
     console.log('Direct and mutual recursion probe passed at -O0 and -O2');
+    for(const expr of ['a/b','Integer.rem(a,b)']) {
+        const div=driverRun('--program','fnc calc(int a,int b):int {return '+expr+';}'+unit('calc(1,1)'));
+        assert.equal(div.status,0,div.stderr.toString());
+        writeFileSync(file,div.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
+            '\ndefine i64 @probe('+wrapper);
+        const min=-(1n<<63n);
+        for(const level of ['-O0','-O2']) {
+            const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
+            assert.equal(build.status,0,build.stderr.toString());
+            for(const a of [min,-7n,0n,7n,-min-1n]) for(const b of [min,-3n,-1n,0n,1n,3n]) {
+                const r=spawnSync(exe,[String(a),String(b)],{timeout:5000});
+                if(!b || (expr==='a/b' && a===min && b===-1n)) assert.equal(r.signal,'SIGILL');
+                else {
+                    assert.equal(r.status,0);
+                    assert.equal(r.stdout.toString(),String(expr==='a/b'?a/b:a%b));
+                }
+            }
+        }
+    }
+    console.log('Division and remainder probe passed at -O0 and -O2');
+
 
 
 
@@ -329,6 +356,12 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [unit('1/0'),-60],[unit('Integer.rem(1,0)'),-60],
+    [unit('-9223372036854775808/-1'),-52],
+    [unit('true/1'),-58],[unit('Integer.rem(false,1)'),-58],
+    [unit('Integer.rem(1)'),-40],[unit('Integer.rem(1,2,3)'),-40],
+    [unit('Integer.other(1,2)'),-53],[unit('X.rem(1,2)'),-53],
+    [locals('let Integer=1; return Integer.rem(1,2);'),-53],
     [unit('down(64)')+down,-55],
     [unit('if odd(64) then 1 else 0 fi')+parity,-55],
     [unit('a()')+'fnc a():int {return b();} fnc b():int {return a();}',-55],
@@ -383,7 +416,7 @@ const bad=[
     [unit('-(-9223372036854775808)'),-52],[unit('1 2'),-40],
     [unit('sub(1)')+fn,-54],[unit('unknown()'),-53],
     [unit('x'),-53],[unit('1')+unit('2'),-51],[unit('1')+'x',-40],
-    [unit('(1+2'),-40],[unit('1+'),-40],[unit('1/2'),-1],
+    [unit('(1+2'),-40],[unit('1+'),-40],[unit('1%2'),-1],
     [unit('('.repeat(98)+'1'+')'.repeat(98)),-50],
     ['pub fnc main(): int { const x=x; return x; }',-53],
     ['pub fnc main(): int { const x=1; const x=2; return x; }',-51],

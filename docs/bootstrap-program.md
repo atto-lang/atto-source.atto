@@ -15,7 +15,7 @@ source must define a public zero-argument main and may define helper functions
 before or after it. Helpers accept int or bool parameters and results. Each body has zero
 or more statements and a final return unless every path already returns.
 Expressions support decimal literals, lexical names, calls, groups, unary
-plus and minus, and left-associative +, - and * with multiplication first.
+plus and minus, and left-associative +, -, * and / with multiplication and division first.
 A direct negative decimal can spell the signed minimum. There are no implicit conversions. Function names must be unique.
 A local binding hides a same-named function. Calls are checked for existence
 and arity even in unused helpers. Direct and mutual recursion are supported.
@@ -41,6 +41,7 @@ Input rejection produces a JSON byte span on stderr and no stdout.
 | -53 | Unresolved name or call through an integer |
 | -54 | Invalid argument count |
 | -55 | Call depth exceeded |
+| -60 | Zero divisor in division or remainder |
 
 Limits per input are 65536 bytes, 8192 expression and statement nodes, 64 functions,
 8 arguments, 64 slots per function including parameters, an expression depth limit
@@ -176,3 +177,13 @@ pub fnc main(): int {return sum(63);}
 ```
 
 This returns 2016. Calling sum(64) would need 65 helper frames.
+
+### Checked integer division
+
+In program mode, division truncates toward zero. Integer.rem(a,b) has the
+sign of the dividend when nonzero. The percent operator remains invalid.
+Both operations reject zero divisors. Dividing the minimum signed integer
+by -1 overflows (-52), while its remainder is exactly zero. Both paths
+guard this pair before executing C or LLVM signed division or remainder.
+Stage 0 rejects evaluated failures before publication and traps on native
+runtime failures. Catchable guest arithmetic errors remain future work.
