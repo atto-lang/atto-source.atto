@@ -83,10 +83,15 @@ static int compile(Source src) {
     return fflush(stdout) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-int main(void) {
+#include "program.h"
+
+int main(int argc, char **argv) {
     static unsigned char bytes[LIMIT+1];
     size_t n = fread(bytes,1,sizeof bytes,stdin);
     if (ferror(stdin)) return reject((Diagnostic){-45,n,n});
     if (n > LIMIT) return reject((Diagnostic){-21,LIMIT,LIMIT+1});
+    if (argc==2 && (!strcmp(argv[1],"--program") || !strcmp(argv[1],"--sleb")))
+        return program((Source){bytes,n},!strcmp(argv[1],"--sleb"));
+    if (argc!=1) return EXIT_FAILURE;
     return compile((Source){bytes,n});
 }

@@ -56,3 +56,74 @@ try {
     }
     console.log({positive:positive.length,negative:negative.length,nativeLink:!!clang});
 } finally {rmSync(dir,{recursive:true,force:true});}
+
+// Wider integer-only profile. Compare all 64 bits before checking POSIX status.
+const unit = expr => 'pub fnc main(): int { return '+expr+'; }';
+const fn = 'fnc sub(int x,int y): int { return x-y; }';
+const good = [
+    [readFileSync('tests/fixtures/calculate.atto'),42n],
+    [unit('sub(9,sub(8,6))')+fn,7n],
+    [unit('-(12-3)*+2'),-18n],
+    [unit('20-5-4'),11n],
+    ['pub fnc main(): int { const int x=7; const y=x+1; return x*y; }',56n],
+    [unit('3037000499*3037000499'),3037000499n**2n],
+    [unit('9223372036854775807-9223372036854775807'),0n]
+];
+for (let n=6n;n<=62n;n+=7n) {
+    const k=1n<<n;
+    for (const v of [k-1n,k,-k,-k-1n]) good.push([unit(String(v)),v]);
+}
+for (const v of [0n,-1n,9223372036854775807n,-9223372036854775808n]) good.push([unit(String(v)),v]);
+function driverRun(mode,input) {
+    return spawnSync(resolve(driver),[mode],{input,timeout:5000});
+}
+function signedLeb(v) {
+    const bytes=[];
+    for (;;) {
+        const x=Number(v&127n);
+        v>>=7n;
+        if ((v===0n && x<64)||(v===-1n && x>=64)) return Buffer.from([...bytes,x]);
+        bytes.push(x+128);
+    }
+}
+const work=mkdtempSync(join(tmpdir(),'atto-program-'));
+try {
+    for (const [input,v] of good) {
+        const p=driverRun('--program',input);
+        assert.equal(p.status,0,String(input)+': '+p.stderr);
+        assert.equal(p.stdout.toString().match(/ret i64 (-?\d+)/)?.[1],String(v));
+        const leb=driverRun('--sleb',input);
+        assert.equal(leb.status,0,leb.stderr.toString());
+        assert.deepEqual(leb.stdout,signedLeb(v));
+        if (clang) {
+            const exe=join(work,'linked');
+            const link=spawnSync(clang,['-x','ir','-','-o',exe],{input:p.stdout,timeout:15000});
+            assert.equal(link.status,0,link.stderr.toString());
+            assert.equal(spawnSync(exe,[],{timeout:5000}).status,Number(v&255n));
+        }
+    }
+} finally {rmSync(work,{recursive:true,force:true});}
+const bad=[
+    [unit('9223372036854775808'),-52],[unit('9223372036854775807+1'),-52],
+    [unit('-9223372036854775808-1'),-52],[unit('3037000500*3037000500'),-52],
+    [unit('-(-9223372036854775808)'),-52],[unit('1 2'),-40],
+    [unit('sub(1)')+fn,-54],[unit('unknown()'),-53],
+    [unit('x'),-53],[unit('1')+unit('2'),-51],[unit('1')+'x',-40],
+    [unit('(1+2'),-40],[unit('1+'),-40],[unit('1/2'),-1],
+    [unit('('.repeat(98)+'1'+')'.repeat(98)),-50],
+    ['pub fnc main(): int { const x=x; return x; }',-53],
+    ['pub fnc main(): int { const x=1; const x=2; return x; }',-51],
+    ['pub fnc main(int x): int {return x;}',-54],
+    [unit('loop()')+'fnc loop(): int {return loop();}',-55],
+    [unit('1')+'fnc unused(): int {return missing();}',-53],
+    [unit('1').padEnd(65537),-21]
+];
+for(const [input,want] of bad) for(const mode of ['--program','--sleb']) {
+    const p=driverRun(mode,input);
+    assert.equal(p.status,1,input.slice(0,90));
+    assert.equal(p.stdout.length,0);
+    const d=JSON.parse(p.stderr);
+    assert.equal(d.code,want,input.slice(0,90));
+    assert(d.start>=0 && d.start<=d.end && d.end<=input.length);
+}
+console.log({programs:good.length,denials:bad.length*2,nativeLink:!!clang});

@@ -10,7 +10,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 {
   sed '/^\/\/ Compiler-internal proof decision/,$d' src/scalar_codegen.atto
-  cat src/bootstrap_lexer.atto src/bootstrap_precedence.atto src/bootstrap_unit.atto
+  cat src/bootstrap_lexer.atto src/bootstrap_precedence.atto src/bootstrap_unit.atto src/bootstrap_program.atto
 } > "$tmp/unit.atto"
 "$compiler" "$tmp/unit.atto" > "$tmp/unit.ll"
 grep '^define ' "$tmp/unit.ll"
