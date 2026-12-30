@@ -65,14 +65,7 @@ const down='fnc down(int n): int {if n eq 0 {return 0;} let x=n; let y=down(n-1)
 const parity='fnc even(int n): bool {if n eq 0 {return true;} return odd(n-1);}'+
     'fnc odd(int n): bool {if n eq 0 {return false;} return even(n-1);}';
 const parser=readFileSync('tests/fixtures/span_parser.atto','utf8');
-function packSource(source) {
-    assert(source.length<=63 && [...source].every(c=>c.charCodeAt(0)<128));
-    const chunks=Array(7).fill(0n);
-    for(let i=0;i<source.length;i++)
-        chunks[Math.floor(i/9)] |= BigInt(source.charCodeAt(i)) << BigInt(7*(i%9));
-    return [...chunks,source.length].map(String);
-}
-const parserCall = source => 'parse_digits('+packSource(source).join(',')+')';
+const parserCall = source => 'parse_digits(['+[...Buffer.from(source)].join(',')+'])';
 const samples=new Map([['12+3*4',24n],[' 1 + 2 ',3n],['99999999',99999999n],
     ['0*7+1',1n],['2*3*4',24n],['1+2*3+4',11n],['42',42n]]);
 for(const a of [0,2,17]) for(const b of [0,3,11]) for(const c of [1,4]) {
@@ -91,10 +84,21 @@ for(let edge=9;edge<63;edge+=9) {
 samples.set(' '.repeat(61)+'42',42n);
 errors.set(' '.repeat(62)+'x',-63n);
 errors.set('1+'.repeat(31)+' ',-64n);
+samples.set(' '.repeat(1022)+'42',42n);
+samples.set('123'+ ' '.repeat(100)+'+4*5',143n);
+errors.set('1+'.repeat(32)+'1',-64n);
+errors.set(' '.repeat(800)+'x',-801n);
+errors.set('4\x002',-2n);
+errors.set('9'.repeat(1025),-1n);
+const readByte='fnc read(Array<byte> data,int i):int {return data[i];}';
 const point='define struct Point as int x; int y; end ';
 const fullArray='['+Array(64).fill(0).join(',')+']';
 const sixArrays=Array.from({length:6},(_,i)=>'let a'+i+'='+fullArray+';').join('');
 const good = [
+    [readByte+unit('read([0,128,255],2)'),255n],
+    [unit('length([])')+'fnc length(Array<byte> x):int {return x.length;}',0n],
+    [readByte+'fnc outer(Array<byte> a):int {return read([42],0)+read(a,1)+a[0];}'+unit('outer([7,128])'),177n],
+    [unit('pair([9], [17,2])')+'fnc pair(Array<byte> x,Array<byte> y):int {return x[0]+y[0]+y.length;}',28n],
     [locals(sixArrays+'let tail=[0,1,2,3,4,5,6]; return tail[6];'),6n],
     [point+locals('val Point p=Point{y:20,x:2}; return p.x+2*p.y;'),42n],
     ['define struct Flag as bool ok; int n; end '+locals('let Flag f=Flag{n:42,ok:true}; return if f.ok then f.n else 0 fi;'),42n],
@@ -442,36 +446,35 @@ int main(int argc, char **argv) {
         }
     }
     console.log('Array probe passed at -O0 and -O2');
-    const parsed=driverRun('--program',parser+unit(parserCall('1')));
+    const parsed=driverRun('--program',parser+readByte+unit(parserCall('1')));
     assert.equal(parsed.status,0,parsed.stderr.toString());
-    const params=Array.from({length:8},(_,i)=>'i64 %a'+i).join(', ');
     writeFileSync(file,parsed.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
-        '\ndefine i64 @probe('+params+') {\n  %r = call i64 @f0(i64 1, '+params+')\n  ret i64 %r\n}\n');
-    writeFileSync(caller,`#include <stdlib.h>
-#include <inttypes.h>
+        '\ndefine i64 @probe(ptr %data, i64 %n) {\n  %r = call i64 @f0(i64 1, ptr %data, i64 %n)\n  ret i64 %r\n}\n'+
+        'define i64 @at_byte(ptr %data, i64 %n, i64 %i) {\n  %r = call i64 @f1(i64 1, ptr %data, i64 %n, i64 %i)\n  ret i64 %r\n}\n');
+    writeFileSync(caller,`#include <inttypes.h>
 #include <stdio.h>
-extern int64_t probe(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t);
+#include <stdlib.h>
+extern int64_t probe(const unsigned char *,int64_t);
+extern int64_t at_byte(const unsigned char *,int64_t,int64_t);
 int main(int argc,char **argv) {
-    if(argc!=9) return 1;
-    int64_t args[8];
-    for(int i=0;i<8;i++) args[i]=strtoll(argv[i+1],0,10);
-    printf("%" PRId64,probe(args[0],args[1],args[2],args[3],args[4],args[5],args[6],args[7]));
+    unsigned char data[1025];
+    size_t n=fread(data,1,sizeof data,stdin);
+    if(ferror(stdin)) return 1;
+    printf("%" PRId64,argc==2?at_byte(data,n,strtoll(argv[1],0,10)):probe(data,n));
     return 0;
 }`);
     for(const level of ['-O0','-O2']) {
         const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
         assert.equal(build.status,0,build.stderr.toString());
-        for(const [source,want] of [...samples,...errors]) {
-            const result=spawnSync(exe,packSource(source),{timeout:5000});
-            assert.equal(result.status,0,source);
-            assert.equal(result.stdout.toString(),String(want),source);
+        for(const i of [-1,0,1,2,3,9223372036854775807n]) {
+            const r=spawnSync(exe,[String(i)],{input:Buffer.from([0,128,255]),timeout:5000});
+            if(i<0 || i>=3) assert.equal(r.signal,'SIGILL');
+            else {assert.equal(r.status,0);assert.equal(r.stdout.toString(),String([0,128,255][i]));}
         }
-        for(const [index,value] of [[7,'64'],[7,'-1'],[0,'-1'],[0,'128'],[6,'1']]) {
-            const args=packSource('1');
-            args[index]=value;
-            const result=spawnSync(exe,args,{timeout:5000});
-            assert.equal(result.status,0);
-            assert.equal(result.stdout.toString(),'-1');
+        for(const [source,want] of [...samples,...errors,[Buffer.from([49,255]),-2n]]) {
+            const result=spawnSync(exe,[],{input:source,timeout:5000});
+            assert.equal(result.status,0,String(source));
+            assert.equal(result.stdout.toString(),String(want),String(source));
         }
     }
     console.log('Atto span parser probe passed at -O0 and -O2',samples.size,errors.size);
@@ -531,6 +534,15 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [readByte+unit('read([],0)'),-61],
+    [readByte+unit('read([1],-1)'),-61],
+    [readByte+unit('read([1],1)'),-61],
+    [readByte+unit('read([256],0)'),-58],
+    [readByte+unit('read(1,0)'),-58],
+    [unit('scalar([1])')+'fnc scalar(int x):int {return x;}',-58],
+    [unit('mutate([1])')+'fnc mutate(Array<byte> x):int {set x[0]=1; return 0;}',-57],
+    [unit('escape([1])')+'fnc escape(Array<byte> x):int {return x;}',-58],
+    [unit('wrong([1])')+'fnc wrong(Array<byte> x):int {return x[false];}',-58],
     [locals(sixArrays+'let tail=[0,1,2,3,4,5,6,7]; return 0;'),-50],
     [parser+unit(parserCall('9223372036854775808')),-52],
     [parser+unit(parserCall('9223372036854775807+1')),-52],
