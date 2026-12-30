@@ -19,8 +19,8 @@ extern int64_t seed_sleb_tail(int64_t);
 
 enum { FUNCTIONS=64, BINDINGS=64, MAX_ARRAY=64, EXTRA_CELLS=384,
        SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
-typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE } Op;
-typedef enum { INFER, I64, BOOL } Type;
+typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE, BYTE_LITERAL, BYTE_LENGTH, BYTE_READ, BYTE_REF } Op;
+typedef enum { INFER, I64, BOOL, BYTES } Type;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
        IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K, BREAK_K, CONTINUE_K, DO_K, AND_K, OR_K, XOR_K };
 typedef struct {
@@ -43,6 +43,9 @@ typedef struct {
     int count;
 } Shape;
 typedef struct {
+    Source views[ARGS];
+    unsigned char data[LIMIT];
+    size_t data_used;
     Source src;
     size_t cursor;
     Token tok;
@@ -187,6 +190,26 @@ static int reduce_call(Program *p,Function *f,Token t,int op,int depth) {
     take(p,')');
     return lhs;
 }
+// Byte literals exist only in argument position. Store bytes independently
+// of scalar frame slots and validate against the resolved signature later.
+static int byte_literal(Program *p) {
+    Token t=take(p,'[');
+    int start=(int)p->data_used;
+    if(p->tok.kind!=']') for(;;) {
+        Token digit=take(p,2);
+        unsigned v=0;
+        for(size_t i=digit.start;i<digit.end;i++) {
+            v=v*10+p->src.bytes[i]-'0';
+            if(v>255) fail_at(p,digit,-58);
+        }
+        if(p->data_used>=LIMIT) fail_at(p,t,-50);
+        p->data[p->data_used++]=(unsigned char)v;
+        if(p->tok.kind!=',') break;
+        advance(p);
+    }
+    take(p,']');
+    return node(p,(Expr){.op=BYTE_LITERAL,.at=t,.slot=start,.argc=(int)p->data_used-start});
+}
 static int expression(Program *p,Function *f,int min,int depth) {
     Token t=p->tok;
     if(depth>DEPTH) fail_at(p,t,-50);
@@ -230,6 +253,11 @@ static int expression(Program *p,Function *f,int min,int depth) {
         if(p->tok.kind=='(' && reduction(p,t)) {
             if(slot>=0) fail_at(p,t,-53);
             lhs=reduce_call(p,f,t,reduction(p,t),depth+1);
+        } else if(p->tok.kind=='.' && slot>=0 && f->types[slot]==BYTES) {
+            advance(p);
+            if(!word(p,p->tok,"length")) fail_at(p,p->tok,-53);
+            advance(p);
+            lhs=node(p,(Expr){.op=BYTE_LENGTH,.at=t,.slot=slot});
         } else if(p->tok.kind=='.' && slot>=0 && f->shape[slot]) {
             advance(p);
             Token key=take(p,1);
@@ -255,7 +283,10 @@ static int expression(Program *p,Function *f,int min,int depth) {
             Expr call={.op=CALL,.at=t};
             if(p->tok.kind!=')') for(;;) {
                 if(call.argc==ARGS) fail_at(p,p->tok,-50);
-                call.args[call.argc++]=expression(p,f,1,depth+1);
+                int arg=p->tok.kind=='['?byte_literal(p):expression(p,f,1,depth+1);
+                Expr *item=&p->nodes[arg];
+                if(item->op==NAME && f->types[item->slot]==BYTES) item->op=BYTE_REF;
+                call.args[call.argc++]=arg;
                 if(p->tok.kind!=',') break;
                 advance(p);
             }
@@ -264,11 +295,11 @@ static int expression(Program *p,Function *f,int min,int depth) {
         } else {
             if(slot<0) fail_at(p,t,-53);
             if(p->tok.kind=='[') {
-                if(!f->length[slot]) fail_at(p,t,-58);
+                if(!f->length[slot] && f->types[slot]!=BYTES) fail_at(p,t,-58);
                 advance(p);
                 int index=expression(p,f,1,depth+1);
                 take(p,']');
-                lhs=node(p,(Expr){.op=ELEMENT,.at=t,.slot=slot,.left=index,.value=f->length[slot]});
+                lhs=node(p,(Expr){.op=f->types[slot]==BYTES?BYTE_READ:ELEMENT,.at=t,.slot=slot,.left=index,.value=f->length[slot]});
             } else lhs=node(p,(Expr){.op=NAME,.at=t,.slot=slot});
         }
     } else fail_at(p,t,-40);
@@ -511,7 +542,12 @@ static void declaration(Program *p) {
     take(p,'(');
     if(p->tok.kind!=')') for(;;) {
         if(f->count==ARGS) fail_at(p,p->tok,-50);
-        f->types[f->count]=scalar_type(p);
+        if(word(p,p->tok,"Array")) {
+            advance(p); take(p,'<');
+            if(!word(p,p->tok,"byte")) fail_at(p,p->tok,-58);
+            advance(p); take(p,'>');
+            f->types[f->count]=BYTES;
+        } else f->types[f->count]=scalar_type(p);
         bind_slot(p,f,take(p,1),-1,1);
         if(p->tok.kind!=',') break;
         advance(p);
@@ -558,6 +594,13 @@ static void check_types(Program *p) {
                 Expr *e=&n[cursor];
                 int type=e->type;
                 switch(e->op) {
+                case BYTE_LITERAL: case BYTE_REF:
+                    e->type=BYTES;
+                    continue;
+                case BYTE_LENGTH: break;
+                case BYTE_READ:
+                    if(n[e->left].type!=I64) fail_at(p,e->at,-58);
+                    break;
                 case NAME:
                     if(f->length[e->slot] || (f->shape[e->slot] && !e->value)) fail_at(p,e->at,-58);
                     type=f->types[e->slot]; break;
@@ -617,6 +660,13 @@ static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
     if(depth>DEPTH || --p->fuel<0) fail_at(p,e->at,-50);
     if(e->op==LITERAL) return e->value;
     if(e->op==NAME) return slots[e->slot];
+    if(e->op==BYTE_LENGTH) return (int64_t)p->views[e->slot].length;
+    if(e->op==BYTE_READ) {
+        int64_t at=evaluate(p,e->left,slots,depth+1);
+        Source view=p->views[e->slot];
+        if(at<0 || (uint64_t)at>=view.length) fail_at(p,e->at,-61);
+        return view.bytes[at];
+    }
     if(e->op==ELEMENT) {
         int64_t index=evaluate(p,e->left,slots,depth+1);
         if(index<0 || index>=e->value) fail_at(p,e->at,-61);
@@ -631,9 +681,20 @@ static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
         return v;
     }
     if(e->op==CALL) {
-        int64_t args[ARGS];
-        for(int i=0;i<e->argc;i++) args[i]=evaluate(p,e->args[i],slots,depth+1);
-        return invoke(p,e->slot,args);
+        int64_t args[ARGS]={0};
+        Source next[ARGS]={0}, saved[ARGS];
+        // Evaluate every argument in the caller's environment.
+        for(int i=0;i<e->argc;i++) {
+            const Expr *a=&p->nodes[e->args[i]];
+            if(a->op==BYTE_LITERAL) next[i]=(Source){p->data+a->slot,(size_t)a->argc};
+            else if(a->op==BYTE_REF) next[i]=p->views[a->slot];
+            else args[i]=evaluate(p,e->args[i],slots,depth+1);
+        }
+        memcpy(saved,p->views,sizeof saved);
+        memcpy(p->views,next,sizeof next);
+        int64_t result=invoke(p,e->slot,args);
+        memcpy(p->views,saved,sizeof saved);
+        return result;
     }
     if(e->op==CHOOSE) {
         int yes=evaluate(p,e->slot,slots,depth+1)!=0;
@@ -725,7 +786,8 @@ enum EmitEvent {
     PRELUDE, BEGIN_FN, ARGUMENT, BODY, CONSTANT, PLUS, MINUS, TIMES,
     BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY, CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE,
     CMP_GE, IF_START, IF_ELSE, IF_JOIN, LOOP_BEGIN, LOOP_CHECK, LOOP_END, CELL, READ_CELL, WRITE_CELL,
-    EXIT_LOOP, REPEAT_LOOP, STMT_JOIN, RETURN_EARLY, CLOSE_DEAD, DIVIDE, REMAIN, ARRAY, ALIAS, ADDRESS, FOLD_AND, FOLD_OR, FOLD_XOR
+    EXIT_LOOP, REPEAT_LOOP, STMT_JOIN, RETURN_EARLY, CLOSE_DEAD, DIVIDE, REMAIN, ARRAY, ALIAS, ADDRESS, FOLD_AND, FOLD_OR, FOLD_XOR,
+    DATA_START, DATA_BYTE, DATA_END, VIEW_ARG, DATA_ARG, VIEW_LENGTH, VIEW_READ
 };
 
 static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
@@ -739,10 +801,17 @@ static void lower_module(Program *p) {
     static int ref[NODES];
     int cursor=0;
     emit(p,PRELUDE,0,0,0);
+    for(int i=0;i<p->used;i++) {
+        const Expr *e=&p->nodes[i];
+        if(e->op!=BYTE_LITERAL) continue;
+        emit(p,DATA_START,i,e->argc,0);
+        for(int j=0;j<e->argc;j++) emit(p,DATA_BYTE,p->data[e->slot+j],j,0);
+        emit(p,DATA_END,0,0,0);
+    }
     for(int id=0;id<p->nf;id++) {
         const Function *f=&p->fn[id];
         emit(p,BEGIN_FN,id,0,0);
-        for(int j=0;j<f->arity;j++) emit(p,ARGUMENT,j,j,0);
+        for(int j=0;j<f->arity;j++) emit(p,f->types[j]==BYTES?VIEW_ARG:ARGUMENT,j,j,0);
         emit(p,BODY,seed_call_limit(),0,0);
         for(int j=f->arity;j<f->count;j++) {
             if(f->length[j]) emit(p,ARRAY,j,f->length[j],0);
@@ -753,6 +822,9 @@ static void lower_module(Program *p) {
             const Expr *e=&p->nodes[cursor];
             int dst=ref[cursor]=ARGS+cursor;
             switch(e->op) {
+            case BYTE_LITERAL: case BYTE_REF: break;
+            case BYTE_LENGTH: emit(p,VIEW_LENGTH,dst,e->slot,0); break;
+            case BYTE_READ: emit(p,VIEW_READ,dst,e->slot,ref[e->left]); break;
             case LITERAL: emit(p,CONSTANT,dst,e->value,0); break;
             case NAME:
                 if(f->mode[e->slot]==2) emit(p,READ_CELL,dst,e->slot,0);
@@ -812,7 +884,12 @@ static void lower_module(Program *p) {
                 break;
             case CALL:
                 emit(p,BEGIN_CALL,dst,e->slot,0);
-                for(int j=0;j<e->argc;j++) emit(p,ARGUMENT,ref[e->args[j]],j,0);
+                for(int j=0;j<e->argc;j++) {
+                    const Expr *arg=&p->nodes[e->args[j]];
+                    if(arg->op==BYTE_LITERAL) emit(p,DATA_ARG,e->args[j],arg->argc,0);
+                    else if(arg->op==BYTE_REF) emit(p,VIEW_ARG,arg->slot,0,0);
+                    else emit(p,ARGUMENT,ref[e->args[j]],j,0);
+                }
                 emit(p,END_CALL,0,0,0);
                 break;
             }

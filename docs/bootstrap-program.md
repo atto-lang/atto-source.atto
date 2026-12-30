@@ -219,12 +219,12 @@ this bootstrap subset.
 
 ### Atto parser experiment
 
-The executable fixture tests/fixtures/span_parser.atto scans up to 63
+The executable fixture tests/fixtures/span_parser.atto scans up to 1024
 ASCII bytes into local arrays of kinds and half-open source spans. It
 parses unsigned decimals, spaces, addition and multiplication with normal
-precedence. Seven integers each carry nine little-endian ASCII bytes, with a separate
-length and zero padding. This packed base-128 input is a temporary scalar calling
-convention. Invalid input returns a negative offset diagnostic. The tests
+precedence. It accepts at most 63 tokens. A longer input or an empty
+buffer returns -1. Token and syntax errors return minus one minus the
+byte offset. The native test harness reads stdin directly. The tests
 compare valid results against both independent expected values and the C
 Pratt parser and exercise unseen native inputs. The production driver
 still uses the C parser.
@@ -241,5 +241,17 @@ structs, field mutation and aggregate function boundaries remain unsupported.
 
 The parser fixture constructs Span values and stores expression nodes in
 a local 63-entry arena. Children precede parents. Once parsing has
-consumed every span, evaluation reuses the byte buffer for results and
+consumed every span, evaluation reuses the span starts for results and
 checks child IDs before reading them.
+
+### Read-only byte parameters
+
+The bootstrap profile accepts Array<byte> parameters. Callers can pass
+a decimal byte literal such as [0,128,255], an empty literal, or forward
+another byte parameter. Each literal element must be in 0..255. The
+internal LLVM ABI passes a pointer and an i64 byte count. The caller
+must keep the indicated storage readable until return. A zero count
+permits no reads. Access through data.length and data[i] returns int.
+Loads check the index before address computation and zero-extend the byte.
+Out-of-bounds accesses produce -61 in closed evaluation and trap in
+generated code. Byte views cannot be returned, stored or mutated.

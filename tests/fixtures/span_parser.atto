@@ -1,29 +1,14 @@
-// Stage 0 executable parser experiment. Seven chunks of nine ASCII bytes are
-// packed little endian in base 128. Offsets are zero-based, end exclusive.
+// Read-only byte input. Offsets are zero-based, end exclusive.
 // Negative results encode -(first invalid offset + 1).
 define struct Span as
     int start;
     int stop;
 end
 
-fnc parse_digits(int a,int b,int c,int d,int e,int f,int g,int size): int {
-    if size < 1 || size > 63 {return -1;}
-    val chunks=[a,b,c,d,e,f,g];
-    let bytes=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+fnc parse_digits(Array<byte> source): int {
+    val size=source.length;
+    if size < 1 || size > 1024 {return -1;}
     let i=0;
-    let chunk=0;
-    while chunk<7 {
-        let remaining=chunks[chunk];
-        if remaining<0 {return -1;}
-        let limit=(chunk+1)*9;
-        while i<size && i<limit {
-            set bytes[i]=Integer.rem(remaining,128);
-            set remaining=remaining/128;
-            set i=i+1;
-        }
-        if remaining neq 0 {return -1;}
-        set chunk=chunk+1;
-    }
 
     // Token arena. Decimal spans refer to the immutable source bytes.
     let kind=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
@@ -32,13 +17,14 @@ fnc parse_digits(int a,int b,int c,int d,int e,int f,int g,int size): int {
     let count=0;
     set i=0;
     while i<size {
-        if bytes[i] eq 32 {set i=i+1; continue;}
+        if source[i] eq 32 {set i=i+1; continue;}
+        if count>=63 {return -1-i;}
         set starts[count]=i;
-        if bytes[i]>=48 && bytes[i]<=57 {
+        if source[i]>=48 && source[i]<=57 {
             set kind[count]=2;
-            while i<size && bytes[i]>=48 && bytes[i]<=57 {set i=i+1;}
+            while i<size && source[i]>=48 && source[i]<=57 {set i=i+1;}
         } else {
-            set kind[count]=bytes[i];
+            set kind[count]=source[i];
             if kind[count] neq 43 && kind[count] neq 42 {return -1-i;}
             set i=i+1;
         }
@@ -61,7 +47,7 @@ fnc parse_digits(int a,int b,int c,int d,int e,int f,int g,int size): int {
         let value=0;
         let pos=span.start;
         while pos<span.stop {
-            set value=value*10+(bytes[pos]-48);
+            set value=value*10+(source[pos]-48);
             set pos=pos+1;
         }
         set tag[used]=2;
@@ -90,18 +76,18 @@ fnc parse_digits(int a,int b,int c,int d,int e,int f,int g,int size): int {
     }
     if sum<0 {return -1-size;}
 
-    // All spans have been consumed. Reuse byte storage for node results.
+    // All spans have been consumed. Reuse span starts for node results.
     set i=0;
     while i<used {
-        if tag[i] eq 2 {set bytes[i]=payload[i];}
+        if tag[i] eq 2 {set starts[i]=payload[i];}
         else {
             let left=payload[i]/64;
             let right=Integer.rem(payload[i],64);
             if left>=i || right>=i {return -65;}
-            if tag[i] eq 42 {set bytes[i]=bytes[left]*bytes[right];}
-            else {set bytes[i]=bytes[left]+bytes[right];}
+            if tag[i] eq 42 {set starts[i]=starts[left]*starts[right];}
+            else {set starts[i]=starts[left]+starts[right];}
         }
         set i=i+1;
     }
-    return bytes[sum];
+    return starts[sum];
 }
