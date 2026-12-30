@@ -86,12 +86,47 @@ function signedLeb(v) {
         bytes.push(x+128);
     }
 }
+// Only the test module exposes this internal function. The driver is run
+// once. Arguments are read at execution time by a separate C caller.
+function probe(ir) {
+    const file=join(work,'probe.ll'), caller=join(work,'caller.c'), exe=join(work,'probe');
+    writeFileSync(file,ir.replace('define i32 @main()', 'define i32 @os_entry()')+
+        '\ndefine i64 @probe(i64 %a, i64 %b) {\n  %r = call i64 @f0(i64 %a, i64 %b)\n  ret i64 %r\n}\n');
+    writeFileSync(caller,`#include <stdlib.h>
+#include <inttypes.h>
+#include <stdio.h>
+extern int64_t probe(int64_t,int64_t);
+int main(int argc, char **argv) {
+    if (argc!=3) return 1;
+    printf("%" PRId64,probe(strtoll(argv[1],0,10),strtoll(argv[2],0,10)));
+    return 0;
+}`);
+    const link=spawnSync(clang,['-O2',file,caller,'-o',exe],{timeout:15000});
+    assert.equal(link.status,0,link.stderr.toString());
+    for (const [a,b] of [[17n,-3n],[-500n,23n],[1n<<60n,2n],[-(1n<<62n),0n]]) {
+        const r=spawnSync(exe,[String(a),String(b)],{timeout:5000});
+        assert.equal(r.status,0);
+        assert.equal(r.stdout.toString(),String((a+b)*2n));
+    }
+    for(const args of [['9223372036854775807','1'],['4611686018427387904','0']]) {
+        const r=spawnSync(exe,args,{timeout:5000});
+        assert.equal(r.signal,'SIGILL');
+        assert.equal(r.stdout.length,0);
+    }
+    console.log('Runtime parameter probe passed: 4 values, 2 overflow traps');
+}
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
 try {
     for (const [input,v] of good) {
         const p=driverRun('--program',input);
         assert.equal(p.status,0,String(input)+': '+p.stderr);
-        assert.equal(p.stdout.toString().match(/ret i64 (-?\d+)/)?.[1],String(v));
+        const ir=p.stdout.toString();
+        assert.match(ir,/define internal i64 @f0\(/);
+        assert.match(ir,/define i64 @atto_entry\(\) \{\n  %r = call i64 @f[0-9]+\(\)/);
+        if (Buffer.isBuffer(input)) {
+            assert.match(ir,/define internal i64 @f0\(i64 %v0, i64 %v1\)/);
+            assert.match(ir,/call i64 @f0\(i64 %v[0-9]+, i64 %v[0-9]+\)/);
+        }
         const leb=driverRun('--sleb',input);
         assert.equal(leb.status,0,leb.stderr.toString());
         assert.deepEqual(leb.stdout,signedLeb(v));
@@ -100,6 +135,16 @@ try {
             const link=spawnSync(clang,['-x','ir','-','-o',exe],{input:p.stdout,timeout:15000});
             assert.equal(link.status,0,link.stderr.toString());
             assert.equal(spawnSync(exe,[],{timeout:5000}).status,Number(v&255n));
+            // Invoke the full-width entry as well as the OS entry. The second
+            // build checks all bits under optimization, including INT64_MIN.
+            const checked=ir.replace('define i32 @main()', 'define i32 @os_entry()')+
+                '\ndefine i32 @main() {\n  %r = call i64 @atto_entry()\n  %bad = icmp ne i64 %r, '+v+
+                '\n  %status = zext i1 %bad to i32\n  ret i32 %status\n}\n';
+            const opt=spawnSync(clang,['-O2','-x','ir','-','-o',exe],{input:checked,timeout:15000});
+            assert.equal(opt.status,0,opt.stderr.toString());
+            assert.equal(spawnSync(exe,[],{timeout:5000}).status,0);
+            if (Buffer.isBuffer(input)) probe(ir);
+
         }
     }
 } finally {rmSync(work,{recursive:true,force:true});}

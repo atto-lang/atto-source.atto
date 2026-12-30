@@ -21,7 +21,19 @@ printf '#include <stdint.h>\n#include "lexer.h"\n#include "precedence.h"\n' > "$
 # Map only the emitter's literal and integer print calls for the host test.
 {
   echo '#include "bootstrap/emit_io.c"'
-  sed -E '/^pub fnc main/,$d; s/^pub fnc seed_emit_llvm\(int value\): int/int64_t seed_emit_llvm(int64_t value)/; s/stdio.println\(value\);/ores_string_print(ores_string_from_i64(value),1);/; s/stdio.println\((".*")\);/ores_string_print(ores_string_literal(\1,sizeof(\1)-1),1);/; s/stdio.print\((".*")\);/ores_string_print(ores_string_literal(\1,sizeof(\1)-1),0);/' src/bootstrap_emit.atto
+  sed -E '/^pub fnc main/,$d
+    s/^pub //
+    s/^fnc ([a-z_]+)\((.*)\): int/int64_t \1(\2)/
+    s/\bint\b/int64_t/g
+    s/if (.*) then/if (\1) {/
+    s/ eq / == /g
+    s/ neq / != /g
+    s/^    else$/    } else {/
+    s/\bfi\b/}/g
+    s/stdio.println\(([a-z_]+)\);/ores_string_print(ores_string_from_i64(\1),1);/
+    s/stdio.print\(([a-z_]+)\);/ores_string_print(ores_string_from_i64(\1),0);/
+    s/stdio.println\((".*")\);/ores_string_print(ores_string_literal(\1,sizeof(\1)-1),1);/
+    s/stdio.print\((".*")\);/ores_string_print(ores_string_literal(\1,sizeof(\1)-1),0);/' src/bootstrap_emit.atto
 } > "$tmp/emit.c"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I. "$tmp/emit.c" "$tmp/projected.c" bootstrap/source_driver.c -o "$tmp/driver"
 node tests/source_driver.mjs "$tmp/driver"
