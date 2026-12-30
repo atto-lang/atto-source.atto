@@ -8,6 +8,7 @@ extern int64_t seed_binding_mode(int64_t,int64_t);
 extern int64_t seed_binary_type(int64_t,int64_t,int64_t);
 extern int64_t seed_arm_type(int64_t,int64_t,int64_t);
 extern int64_t seed_return_flow(int64_t,int64_t,int64_t);
+extern int64_t seed_call_limit(void);
 extern int64_t seed_loop_limit(void);
 extern int64_t seed_loop_admit(int64_t,int64_t);
 extern int publish_module(void);
@@ -33,13 +34,12 @@ typedef struct {
     int arity, count, init[SLOTS], mode[SLOTS], result;
     Type types[SLOTS], returns;
     int first, hidden[SLOTS];
-    int visiting;
 } Function;
 typedef struct {
     Source src;
     size_t cursor;
     Token tok;
-    int nf, used, fuel, entry;
+    int nf, used, fuel, entry, call_depth;
     Function fn[FUNCTIONS];
     Expr nodes[NODES];
     jmp_buf escape;
@@ -360,7 +360,7 @@ static void check_types(Program *p) {
     }
 }
 
-static int64_t invoke(Program *,int,int64_t *,int);
+static int64_t invoke(Program *,int,int64_t *);
 static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
     const Expr *e=&p->nodes[index];
     if(depth>DEPTH || --p->fuel<0) fail_at(p,e->at,-50);
@@ -369,7 +369,7 @@ static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
     if(e->op==CALL) {
         int64_t args[ARGS];
         for(int i=0;i<e->argc;i++) args[i]=evaluate(p,e->args[i],slots,depth+1);
-        return invoke(p,e->slot,args,depth+1);
+        return invoke(p,e->slot,args);
     }
     if(e->op==CHOOSE) {
         int yes=evaluate(p,e->slot,slots,depth+1)!=0;
@@ -400,10 +400,11 @@ static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
     if(overflow) fail_at(p,e->at,-52);
     return v;
 }
-static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
+static int64_t invoke(Program *p,int id,int64_t *args) {
     Function *f=&p->fn[id];
-    if(f->visiting) fail_at(p,f->name,-55);
-    f->visiting=1;
+    // Count active calls independently of expression nesting. Main starts at zero.
+    if(p->call_depth>seed_call_limit()) fail_at(p,f->name,-55);
+    p->call_depth++;
     int64_t slots[SLOTS];
     for(int i=0;i<f->arity;i++) slots[i]=args[i];
     int counts[BLOCKS]={0};
@@ -413,13 +414,13 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
         if(--p->fuel<0) fail_at(p,e->at,-50);
         switch(e->op) {
         case INIT: case WRITE:
-            slots[e->slot]=evaluate(p,e->left,slots,depth);
+            slots[e->slot]=evaluate(p,e->left,slots,0);
             break;
         case EARLY: result=e->left; goto finish;
         case LOOP_HEAD: counts[e->slot]=0; break;
         case LOOP_TEST: {
             const Expr *head=&p->nodes[e->slot];
-            int ok=(int)seed_loop_admit(evaluate(p,e->left,slots,depth),counts[head->slot]);
+            int ok=(int)seed_loop_admit(evaluate(p,e->left,slots,0),counts[head->slot]);
             if(ok<0) fail_at(p,e->at,ok);
             if(!ok) pc=head->right;
             else counts[head->slot]++;
@@ -428,7 +429,7 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
         case STOP: pc=p->nodes[e->slot].right; break;
         case AGAIN: case LOOP_RESULT: pc=e->slot; break;
         case STMT_IF:
-            if((evaluate(p,e->left,slots,depth)!=0)==(e->at.kind!=IF_K)) pc=e->right;
+            if((evaluate(p,e->left,slots,0)!=0)==(e->at.kind!=IF_K)) pc=e->right;
             break;
         case STMT_ELSE: pc=e->right; break;
         default: break; // Expressions run only through their statement roots.
@@ -436,8 +437,8 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
     }
 finish:
     if(p->nodes[result].op==DEAD_END) fail_at(p,f->name,-40);
-    int64_t v=evaluate(p,result,slots,depth);
-    f->visiting=0;
+    int64_t v=evaluate(p,result,slots,0);
+    p->call_depth--;
     return v;
 }
 
@@ -463,7 +464,7 @@ static void lower_module(Program *p) {
         const Function *f=&p->fn[id];
         emit(p,BEGIN_FN,id,0,0);
         for(int j=0;j<f->arity;j++) emit(p,ARGUMENT,j,j,0);
-        emit(p,BODY,0,0,0);
+        emit(p,BODY,seed_call_limit(),0,0);
         for(int j=f->arity;j<f->count;j++)
             if(f->mode[j]==2) emit(p,CELL,j,0,0);
         for(;cursor<=f->result;cursor++) {
@@ -527,7 +528,7 @@ static int program(Source src,int sleb) {
     if(p->entry<0) fail_at(p,p->tok,-40);
     resolve_calls(p);
     check_types(p);
-    int64_t value=invoke(p,p->entry,NULL,0);
+    int64_t value=invoke(p,p->entry,NULL);
     if(sleb) {
         unsigned char bytes[10];
         size_t len=0;
