@@ -1,0 +1,187 @@
+{
+  "pins": {
+    "atto-spec": "a37ca67490aa21c9ea5ccad0811dcfed49fb30c8",
+    "atto-common-source": "62e56dff9f4d93e5fc30b145763f19939f8624b7",
+    "atto-platform-conformance": "6b01dac72960acd2431a21ccf738a595c20fff77"
+  },
+  "scalar": [
+    {
+      "id": "canonical-add",
+      "kind": "positive",
+      "path": "contracts/atto-scalar-v1/positive/canonical-add.atto",
+      "git_blob_sha1": "015f8b0f79aafa796a148d2adeff1574e8d6c491",
+      "expected_i64": "42",
+      "source": "pub fnc main(): int { return 40 + 2; }\n"
+    },
+    {
+      "id": "precedence",
+      "kind": "positive",
+      "path": "contracts/atto-scalar-v1/positive/precedence.atto",
+      "git_blob_sha1": "50414e5e95c8007f066696f55aa75309555b83e2",
+      "expected_i64": "14",
+      "source": "pub fnc main(): int { return 2 + 3 * 4; }\n"
+    },
+    {
+      "id": "parentheses",
+      "kind": "positive",
+      "path": "contracts/atto-scalar-v1/positive/parentheses.atto",
+      "git_blob_sha1": "9f508169c741486d5cec7510ac84fb761f342def",
+      "expected_i64": "20",
+      "source": "pub fnc main(): int { return (2 + 3) * 4; }\n"
+    },
+    {
+      "id": "signed-minimum",
+      "kind": "positive",
+      "path": "contracts/atto-scalar-v1/positive/signed-minimum.atto",
+      "git_blob_sha1": "450ebee951733d3f0b567413e70724155d26ce13",
+      "expected_i64": "-9223372036854775808",
+      "source": "pub fnc main(): int { return -9223372036854775808; }\n"
+    },
+    {
+      "id": "signed-max-minus-one",
+      "kind": "positive",
+      "path": "contracts/atto-scalar-v1/positive/signed-max-minus-one.atto",
+      "git_blob_sha1": "c400f440fde2fbc10514ab7cfd2ffe3d19729ee1",
+      "expected_i64": "9223372036854775806",
+      "source": "pub fnc main(): int { return 9223372036854775807 - 1; }\n"
+    },
+    {
+      "id": "type-first-readonly",
+      "kind": "positive",
+      "path": "contracts/atto-scalar-v1/positive/type-first-readonly.atto",
+      "git_blob_sha1": "75ff4afc98fc65a774611eb7686e893f3d28a6da",
+      "expected_i64": "42",
+      "source": "pub fnc main(): int { int x = 7; return x * 6; }\n"
+    },
+    {
+      "id": "typed-const-readonly",
+      "kind": "positive",
+      "path": "contracts/atto-scalar-v1/positive/typed-const-readonly.atto",
+      "git_blob_sha1": "0325018c54dd3534ddac76dc29724aa61e979683",
+      "expected_i64": "42",
+      "source": "pub fnc main(): int { const int x = 7; return x * 6; }\n"
+    },
+    {
+      "id": "inferred-const-readonly",
+      "kind": "positive",
+      "path": "contracts/atto-scalar-v1/positive/inferred-const-readonly.atto",
+      "git_blob_sha1": "4fe471862d90ba57e135b93728bd44690ff2c894",
+      "expected_i64": "42",
+      "source": "pub fnc main(): int { const x = 7; return x * 6; }\n"
+    },
+    {
+      "id": "pure-call",
+      "kind": "positive",
+      "path": "contracts/atto-scalar-v1/positive/pure-call.atto",
+      "git_blob_sha1": "e5ab32f7d8f684d655a83a3df989f16c52090c05",
+      "expected_i64": "42",
+      "source": "pub fnc inc(x: int): int { return x + 1; }\npub fnc main(): int { return inc(41); }\n"
+    },
+    {
+      "id": "type-first-parameter",
+      "kind": "positive",
+      "path": "contracts/atto-scalar-v1/positive/type-first-parameter.atto",
+      "git_blob_sha1": "3d6c16ed04aa86f954461885ec77c8f10b47fb5c",
+      "expected_i64": "42",
+      "source": "pub fnc inc(int x): int { return x + 1; }\npub fnc main(): int { return inc(41); }\n"
+    },
+    {
+      "id": "checked-add-overflow",
+      "kind": "negative",
+      "path": "contracts/atto-scalar-v1/negative/checked-add-overflow.atto",
+      "git_blob_sha1": "eed3113842125b1d2a295a11e3cc01a5c1e3da00",
+      "diagnostic_family": "checked-overflow",
+      "source": "pub fnc main(): int { return 9223372036854775807 + 1; }\n"
+    },
+    {
+      "id": "checked-sub-overflow",
+      "kind": "negative",
+      "path": "contracts/atto-scalar-v1/negative/checked-sub-overflow.atto",
+      "git_blob_sha1": "3f80e2eff35147984b040eb0a0215b439d20d09b",
+      "diagnostic_family": "checked-overflow",
+      "source": "pub fnc main(): int { return -9223372036854775808 - 1; }\n"
+    },
+    {
+      "id": "checked-mul-overflow",
+      "kind": "negative",
+      "path": "contracts/atto-scalar-v1/negative/checked-mul-overflow.atto",
+      "git_blob_sha1": "e608942c7e84fddb6ad7ca119a4a11d88aa9434b",
+      "diagnostic_family": "checked-overflow",
+      "source": "pub fnc main(): int { return 3037000500 * 3037000500; }\n"
+    },
+    {
+      "id": "type-first-reassignment",
+      "kind": "negative",
+      "path": "contracts/atto-scalar-v1/negative/type-first-reassignment.atto",
+      "git_blob_sha1": "b118f53e68565dcb9e6acd58deb8ee47dca67606",
+      "diagnostic_family": "immutable-binding",
+      "source": "pub fnc main(): int { int x = 7; x = 8; return x; }\n"
+    },
+    {
+      "id": "typed-const-reassignment",
+      "kind": "negative",
+      "path": "contracts/atto-scalar-v1/negative/typed-const-reassignment.atto",
+      "git_blob_sha1": "784ebd47a50211e6f00cb732cc74319ed1e58fac",
+      "diagnostic_family": "immutable-binding",
+      "source": "pub fnc main(): int { const int x = 7; x = 8; return x; }\n"
+    },
+    {
+      "id": "eager-unused-overflow",
+      "kind": "negative",
+      "path": "contracts/atto-scalar-v1/negative/eager-unused-overflow.atto",
+      "git_blob_sha1": "ff0c520f2bc2efcc3daf032eb61fddc8f0c91d48",
+      "diagnostic_family": "checked-overflow",
+      "source": "pub fnc main(): int { const int x = 9223372036854775807 + 1; return 42; }\n"
+    },
+    {
+      "id": "removed-modulo",
+      "kind": "negative",
+      "path": "contracts/atto-scalar-v1/negative/removed-modulo.atto",
+      "git_blob_sha1": "45d5794870e93074d9b11b90833a849e96aaa4c1",
+      "diagnostic_family": "removed-operator",
+      "source": "pub fnc main(): int { return 9 % 2; }\n"
+    },
+    {
+      "id": "removed-caret",
+      "kind": "negative",
+      "path": "contracts/atto-scalar-v1/negative/removed-caret.atto",
+      "git_blob_sha1": "6889c7e83c8d94b906fbfe78723caee9580da6aa",
+      "diagnostic_family": "removed-operator",
+      "source": "pub fnc main(): int { return 2 ^ 3; }\n"
+    },
+    {
+      "id": "removed-double-caret",
+      "kind": "negative",
+      "path": "contracts/atto-scalar-v1/negative/removed-double-caret.atto",
+      "git_blob_sha1": "a78edb7537287b93a42f415c352958c17e1936d8",
+      "diagnostic_family": "removed-operator",
+      "source": "pub fnc main(): int { return (true ^^ false) ? 1 : 0; }\n"
+    }
+  ],
+  "core": {
+    "stdlib/core/byte_bounds.atto": "// Pure, overflow-safe bounds and unsigned range admission.\n// Used by alloc-owned ByteBuffer; does not allocate or perform I/O.\npub fnc byte_range_valid(int length, int offset, int width) -> bool {\n  if length < 0 do return false; fi\n  if offset < 0 do return false; fi\n  if width < 0 do return false; fi\n  if width > length do return false; fi\n  // Subtract only after validating width, avoiding offset+width overflow.\n  return offset <= length - width;\n}\n\npub fnc byte_u8_valid(int value) -> bool {\n  return value >= 0 && value <= 255;\n}\n\npub fnc byte_u16_valid(int value) -> bool {\n  return value >= 0 && value <= 65535;\n}\n\npub fnc byte_u32_valid(int value) -> bool {\n  return value >= 0 && value <= 4294967295;\n}\n",
+    "stdlib/core/size_math.atto": "// Freestanding checked size arithmetic; no allocation, I/O or host imports.\n// Callers supply an explicit nonnegative budget, so no signed overflow occurs.\npub fnc size_add_fits(int a, int b, int limit) -> bool {\n  if a < 0 || b < 0 || limit < 0 do return false; fi\n  if a > limit do return false; fi\n  return b <= limit - a;\n}\n\npub fnc size_mul_fits(int a, int b, int limit) -> bool {\n  if a < 0 || b < 0 || limit < 0 do return false; fi\n  if a == 0 || b == 0 do return true; fi\n  // Exact bounded doubling: no division by a variable divisor (several\n  // backends admit only literal divisors), no shifts and no unchecked\n  // product. Every addition fits the current budget.\n  let mut int remaining = a;\n  let mut int budget = limit;\n  while remaining > 0 do\n    if b > budget do return false; fi\n    let mut int count = 1;\n    let mut int chunk = b;\n    while count <= remaining - count do\n      if chunk > budget - chunk do return false; fi\n      set count <- count + count;\n      set chunk <- chunk + chunk;\n    done\n    set remaining <- remaining - count;\n    set budget <- budget - chunk;\n  done\n  return true;\n}\n\npub fnc clamp_int(int value, int lower, int upper) -> int {\n  // Caller must supply lower <= upper; this function cannot allocate.\n  if value < lower do return lower; fi\n  if value > upper do return upper; fi\n  return value;\n}\n"
+  },
+  "reject": [
+    {
+      "path": "fixtures/atto-library-profiles/v1/reject-alloc-to-std.atto",
+      "source": "// MUST reject in Alloc-only, even if the hosted module is unused.\nimport module files from \"atto.std/fs\";\npub fnc probe(int x): int { return x; }\n",
+      "code": -64
+    },
+    {
+      "path": "fixtures/atto-library-profiles/v1/reject-core-to-alloc.atto",
+      "source": "// MUST reject in Core-only without an allocator provider.\nimport module buffer from \"atto.alloc/int_buffer\";\npub fnc probe(int x): int { return x; }\n",
+      "code": -63
+    },
+    {
+      "path": "fixtures/atto-library-profiles/v1/reject-core-to-std.atto",
+      "source": "// MUST reject when linked with the Core-only profile, including transitive imports.\nimport module files from \"atto.std/fs\";\npub fnc probe(int x): int { return x; }\n",
+      "code": -64
+    },
+    {
+      "path": "fixtures/atto-library-profiles/v1/reject-std-to-actor.atto",
+      "source": "// MUST reject implicit actor executor in Std without actor profile.\nimport module runtime_actors from \"atto.runtime.actor\";\npub fnc probe(int x): int { return x; }\n",
+      "code": -66
+    }
+  ]
+}

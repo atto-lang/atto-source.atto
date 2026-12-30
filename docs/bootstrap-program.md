@@ -255,3 +255,44 @@ permits no reads. Access through data.length and data[i] returns int.
 Loads check the index before address computation and zero-extend the byte.
 Out-of-bounds accesses produce -61 in closed evaluation and trap in
 generated code. Byte views cannot be returned, stored or mutated.
+
+### Compiler-owned libraries in Stage 0
+
+The driver admits a small subset of the module imports described in
+[the library spec](https://github.com/atto-lang/atto-spec/blob/a37ca67490aa21c9ea5ccad0811dcfed49fb30c8/language/core-alloc-std-libraries-v1.md).
+
+```atto
+import module sizes from "atto.core/size_math";
+pub fnc main(): int {
+    return sizes.clamp_int(99,0,42);
+}
+```
+
+The build embeds the pinned Atto sources for identity, byte_bounds and
+size_math. Node is required at build time. Imports select from those three
+sources, with no filesystem or package fallback. A unit is parsed once
+and has a distinct function namespace. Only its public functions are
+callable through the alias. The combined input and selected units must
+fit the 65536-byte scanner budget. The driver accepts both return annotation
+spellings, both scalar parameter orders, while/do/done and set with <-.
+
+After --program or --sleb, --profile=core is the default and --profile=std
+selects the hosted admission boundary. Stage 0 has no allocator provider,
+hosted service modules or implicit actor runtime. It rejects unsupported
+imports before executing any guest code.
+
+| Code | Meaning |
+| --- | --- |
+| -62 | Unsupported selector, legacy package form or unknown core module |
+| -63 | Allocator provider unavailable |
+| -64 | Hosted module requested from core |
+| -65 | Hosted module unavailable in this bootstrap |
+| -66 | Actor runtime requires independent admission |
+
+The pinned inputs in tests/fixtures/bootstrap-contracts.json compare
+current common-source scalar programs and core source bytes against the
+driver. Four platform rejection fixtures check unavailable imports. The
+alloc-to-std case exercises the freestanding boundary only. No standalone
+alloc profile is exposed. These checks do not certify actual allocator,
+hosted, actor or bare-metal execution. The older core-alloc-std-v1 package
+fixtures are not rewritten or credited as passing.

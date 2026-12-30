@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+node bootstrap/embed_core.mjs > "$tmp/seed_core.h"
 sed -E 's@//.*@@; s/^pub //; s/^fnc ([a-z_]+)\((.*)\): int/int64_t \1(\2)/; s/\bint\b/int64_t/g; s/val kind: int64_t/const int64_t kind/; s/if (.*) then/if (\1) {/; s/ eq / == /g; s/ neq / != /g; s/\bfi\b/}/g' src/bootstrap_lexer.atto > "$tmp/lexer.h"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$tmp" tests/bootstrap_lexer.c -o "$tmp/test"
 "$tmp/test"
@@ -35,5 +36,5 @@ printf '#include <stdint.h>\n#include "lexer.h"\n#include "precedence.h"\n' > "$
     s/stdio.println\((".*")\);/ores_string_print(ores_string_literal(\1,sizeof(\1)-1),1);/
     s/stdio.print\((".*")\);/ores_string_print(ores_string_literal(\1,sizeof(\1)-1),0);/' src/bootstrap_emit.atto
 } > "$tmp/emit.c"
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I. "$tmp/emit.c" "$tmp/projected.c" bootstrap/source_driver.c -o "$tmp/driver"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I. -I"$tmp" "$tmp/emit.c" "$tmp/projected.c" bootstrap/source_driver.c -o "$tmp/driver"
 node tests/source_driver.mjs "$tmp/driver"
