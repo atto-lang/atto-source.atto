@@ -45,6 +45,16 @@ fnc ir_division(int op, int id, int lhs, int rhs): int {
 }
 
 fnc ir_prelude(): int {
+    stdio.println("define internal ptr @at(ptr %base, i64 %size, i64 %index) {");
+    stdio.println("  %valid = icmp ult i64 %index, %size");
+    stdio.println("  br i1 %valid, label %ok, label %bad");
+    stdio.println("bad:");
+    stdio.println("  call void @llvm.trap()");
+    stdio.println("  unreachable");
+    stdio.println("ok:");
+    stdio.println("  %addr = getelementptr i64, ptr %base, i64 %index");
+    stdio.println("  ret ptr %addr");
+    stdio.println("}");
     stdio.println("declare void @llvm.trap()");
     stdio.println("declare {i64,i1} @llvm.sadd.with.overflow.i64(i64,i64)");
     stdio.println("declare {i64,i1} @llvm.ssub.with.overflow.i64(i64,i64)");
@@ -356,6 +366,60 @@ fnc ir_loop_end(int id): int {
 
 // Hoist mutable cells to the function entry, including block locals.
 // Initializers still execute in their original block on every visit.
+fnc ir_array(int id, int count): int {
+    stdio.print("  %size");
+    stdio.print(id);
+    stdio.print(" = add i64 0, ");
+    stdio.println(count);
+    stdio.print("  %cell");
+    stdio.print(id);
+    stdio.print(" = alloca i64, i64 ");
+    stdio.print(count);
+    stdio.println(", align 8");
+    return 0;
+}
+
+fnc ir_alias(int id, int base, int offset): int {
+    stdio.print("  %cell");
+    stdio.print(id);
+    stdio.print(" = getelementptr i64, ptr %cell");
+    stdio.print(base);
+    stdio.print(", i64 ");
+    stdio.println(offset);
+    return 0;
+}
+
+fnc ir_address(int id, int base, int index): int {
+    stdio.print("  %cell");
+    stdio.print(id);
+    stdio.print(" = call ptr @at(ptr %cell");
+    stdio.print(base);
+    stdio.print(", i64 %size");
+    stdio.print(base);
+    stdio.print(", i64 %v");
+    stdio.print(index);
+    stdio.println(")");
+    return 0;
+}
+
+fnc ir_fold(int op, int id, int lhs, int rhs): int {
+    stdio.print("  %v");
+    stdio.print(id);
+    if op eq 37 then
+        stdio.print(" = and i64 %v");
+    fi
+    if op eq 38 then
+        stdio.print(" = or i64 %v");
+    fi
+    if op eq 39 then
+        stdio.print(" = xor i64 %v");
+    fi
+    stdio.print(lhs);
+    stdio.print(", %v");
+    stdio.println(rhs);
+    return 0;
+}
+
 fnc ir_cell(int id): int {
     stdio.print("  %cell");
     stdio.print(id);
@@ -435,6 +499,12 @@ pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 31 then return ir_close_dead(); fi
     if op eq 32 then return ir_division(op, a, b, c); fi
     if op eq 33 then return ir_division(op, a, b, c); fi
+    if op eq 34 then return ir_array(a, b); fi
+    if op eq 35 then return ir_alias(a, b, c); fi
+    if op eq 36 then return ir_address(a, b, c); fi
+    if op eq 37 then return ir_fold(op, a, b, c); fi
+    if op eq 38 then return ir_fold(op, a, b, c); fi
+    if op eq 39 then return ir_fold(op, a, b, c); fi
     if op < 12 then return -1; fi
     if op < 18 then return ir_compare(op, a, b, c); fi
     return -1;

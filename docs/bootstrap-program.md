@@ -201,3 +201,18 @@ computes odd parity. These three names are reserved for reductions in
 this subset. Supply at least two scalar booleans or one bracketed pack of
 Boolean literals. Empty packs yield true for And and false for Or and Xor.
 Literal packs are folded during parsing and require no runtime storage.
+
+### Fixed-length local arrays
+
+Declare a nonempty homogeneous literal with let or a fixed binding, for
+example `let Array<int> a=[10,20];` or `val flags=[true,false];`. Inferred
+elements must agree. The literal determines the length. Each element uses
+one of the 64 frame slots and each invocation owns its storage. Initializers
+run in source order on each visit before the new name becomes visible.
+
+Read with `a[i]` and write with `set a[i]=value;` on a let binding.
+Both paths check the signed integer index before accessing storage.
+An invalid index rejects closed programs with -61 and traps at runtime.
+Named reductions also accept a single stored Boolean array. Whole-array
+assignment, passing arrays by value, nested arrays and resizing are outside
+this bootstrap subset.

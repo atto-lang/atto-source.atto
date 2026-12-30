@@ -65,6 +65,38 @@ const down='fnc down(int n): int {if n eq 0 {return 0;} let x=n; let y=down(n-1)
 const parity='fnc even(int n): bool {if n eq 0 {return true;} return odd(n-1);}'+
     'fnc odd(int n): bool {if n eq 0 {return false;} return even(n-1);}';
 const good = [
+    [`// Expected process exit: 42. Compile and execute with each backend.
+// No host-language replacement or constant success return is evidence.
+fnc scalar(bool a, bool b): bool {
+  return Xor(a, b) && !And(a, b) && Or(a, b);
+}
+
+pub fnc main(): int {
+  val bool scalar_xor = Xor(true, false);
+  val bool scalar_and = And(true, false);
+  val bool scalar_or = Or(true, false);
+  val bool array_xor = Xor([true, false]);
+  val bool array_and = And([true, false, true, true, true]);
+  val bool array_or = Or([true, false, true, false]);
+  if !scalar_xor || scalar_and || !scalar_or then return 1; fi
+  if !array_xor || array_and || !array_or then return 2; fi
+  if !scalar(true, false) || !scalar(false, true) || scalar(true, true) || scalar(false, false) then return 3; fi
+  if !And([]) || Or([]) || Xor([]) then return 4; fi
+  if And([false]) || !Or([true]) || !Xor([true]) || Xor([false]) then return 5; fi
+  if !Xor([true, true, true]) || Xor([true, true]) then return 6; fi
+  val Array<bool> values = [true, false, true];
+  if And(values) || !Or(values) || Xor(values) || !values[0] then return 7; fi
+  return 42;
+}
+`,42n],
+    [locals('let Array<int> a=[1,2,3]; set a[1]=a[0]+a[2]; return a[1];'),4n],
+    [locals('let a=[true,false]; set a[1]=true; return if And(a) then 42 else 1 fi;'),42n],
+    [locals('val a=[1,2,3]; return a[a[0]];'),2n],
+    [locals('let i=0; let s=0; while i<4 {let a=[i,2]; set a[1]=a[1]+i; set s=s+a[1]; set i=i+1;} return s;'),14n],
+    [locals('let a=[42]; if false {set a[-1]=0;} return a[0];'),42n],
+    [locals('let a=[2,3]; if true {let a=[a[1]]; set a[0]=9;} return a[0];'),2n],
+    [unit('f(5)')+'fnc f(int n):int {let a=[n,1]; if n eq 0 {return 0;} let x=f(n-1); return x+a[0];}',15n],
+    [locals('val a=['+Array.from({length:64},(_,i)=>i).join(',')+']; return a[63];'),63n],
     // atto-spec 9c197850877c3f259d896112f71b6bd01739c33e boolean-call-reductions-v1
     [`// Scalar-only target. Expected process exit 42.
 // No Array storage, user shadowing, or explicit-import support is implied.
@@ -357,6 +389,24 @@ int main(int argc, char **argv) {
         }
     }
     console.log('Short-circuit probe passed at -O0 and -O2');
+    const array=driverRun('--program','fnc index(int i,int v):int {let a=[10,20,30]; set a[i]=v; return a[0]+2*a[1]+3*a[2]+a[i];}'+unit('index(0,1)'));
+    assert.equal(array.status,0,array.stderr.toString());
+    writeFileSync(file,array.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
+        '\ndefine i64 @probe('+wrapper);
+    for(const level of ['-O0','-O2']) {
+        const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
+        assert.equal(build.status,0,build.stderr.toString());
+        for(const i of [0,1,2,3,-1,9223372036854775807n,-9223372036854775808n]) {
+            const r=spawnSync(exe,[String(i),'7'],{timeout:5000});
+            if(i<0 || i>=3) assert.equal(r.signal,'SIGILL');
+            else {
+                const a=[10,20,30]; a[i]=7;
+                assert.equal(r.status,0);
+                assert.equal(r.stdout.toString(),String(a[0]+2*a[1]+3*a[2]+a[i]));
+            }
+        }
+    }
+    console.log('Array probe passed at -O0 and -O2');
 
 
 
@@ -401,6 +451,18 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [locals('let a=[1]; return a[-1];'),-61],
+    [locals('let a=[1]; set a[1]=2; return 0;'),-61],
+    [locals('let a=[1]; return a[true];'),-58],
+    [locals('let a=[1]; if false {set a[0]=true;} return 0;'),-58],
+    [locals('val a=[1]; set a[0]=2; return 0;'),-57],
+    [locals('let a=[1,true]; return 0;'),-58],
+    [locals('let a=[1]; return a;'),-58],
+    [locals('let a=[1]; set a=1; return 1;'),-58],
+    [locals('let a=[1]; return if And(a) then 1 else 0 fi;'),-58],
+    [locals('let Array<bool> a=[1]; return 0;'),-58],
+    [locals('let a=[]; return 0;'),-58],
+    [locals('let a=['+Array(65).fill(0).join(',')+']; return 0;'),-50],
     [unit('if Xor(true,1/0 eq 0) then 1 else 0 fi'),-60],
     [unit('if true && 1/0 eq 0 then 1 else 0 fi'),-60],
     [unit('if false || 1/0 eq 0 then 1 else 0 fi'),-60],
