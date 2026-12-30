@@ -64,7 +64,21 @@ const locals=body=>'pub fnc main(): int { '+body+' }';
 const down='fnc down(int n): int {if n eq 0 {return 0;} let x=n; let y=down(n-1); return x+y;}';
 const parity='fnc even(int n): bool {if n eq 0 {return true;} return odd(n-1);}'+
     'fnc odd(int n): bool {if n eq 0 {return false;} return even(n-1);}';
+const parser=readFileSync('tests/fixtures/span_parser.atto','utf8');
+function packSource(source) {
+    assert(source.length<=8 && [...source].every(c=>c.charCodeAt(0)<128));
+    return [...source].reverse().reduce((value,c)=>128n*value+BigInt(c.charCodeAt(0)),0n);
+}
+const samples=new Map([['12+3*4',24n],[' 1 + 2 ',3n],['99999999',99999999n],
+    ['0*7+1',1n],['2*3*4',24n],['1+2*3+4',11n],['42',42n]]);
+for(const a of [0,2,17]) for(const b of [0,3,11]) for(const c of [1,4]) {
+    samples.set(a+'+'+b+'*'+c,BigInt(a+b*c));
+    samples.set(a+'*'+b+'+'+c,BigInt(a*b+c));
+}
+const errors=new Map([['',-1n],['   ',-4n],['1+',-3n],['1 + ',-5n],['1 2',-3n],
+    ['*3',-1n],['3+*4',-3n],['2/3',-2n],['1+z',-3n],['1**2',-3n]]);
 const good = [
+    [parser+unit('parse_digits('+packSource('12+3*4')+',6)'),24n],
     [`// Expected process exit: 42. Compile and execute with each backend.
 // No host-language replacement or constant success return is evidence.
 fnc scalar(bool a, bool b): bool {
@@ -407,11 +421,42 @@ int main(int argc, char **argv) {
         }
     }
     console.log('Array probe passed at -O0 and -O2');
+    const parsed=driverRun('--program',parser+unit('parse_digits(49,1)'));
+    assert.equal(parsed.status,0,parsed.stderr.toString());
+    writeFileSync(file,parsed.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
+        '\ndefine i64 @probe('+wrapper);
+    for(const level of ['-O0','-O2']) {
+        const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
+        assert.equal(build.status,0,build.stderr.toString());
+        for(const [source,want] of [...samples,...errors]) {
+            const result=spawnSync(exe,[String(packSource(source)),String(source.length)],{timeout:5000});
+            assert.equal(result.status,0,source);
+            assert.equal(result.stdout.toString(),String(want),source);
+        }
+        for(const args of [['49','9'],['-1','1'],['128','1']]) {
+            const result=spawnSync(exe,args,{timeout:5000});
+            assert.equal(result.status,0);
+            assert.equal(result.stdout.toString(),'-1');
+        }
+    }
+    console.log('Atto span parser probe passed at -O0 and -O2',samples.size,errors.size);
 
 
 
 
 
+}
+// Compare an Atto-authored parser against the Stage 0 Pratt parser and
+// independently generated expectations. Division is outside this subset.
+for(const [source,want] of [...samples,...errors]) {
+    const guest=driverRun('--sleb',parser+unit('parse_digits('+packSource(source)+','+source.length+')'));
+    assert.equal(guest.status,0,guest.stderr.toString());
+    assert.deepEqual(guest.stdout,signedLeb(want),source);
+    if(samples.has(source)) {
+        const reference=driverRun('--sleb',unit(source));
+        assert.equal(reference.status,0,reference.stderr.toString());
+        assert.deepEqual(guest.stdout,reference.stdout,source);
+    }
 }
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
 try {

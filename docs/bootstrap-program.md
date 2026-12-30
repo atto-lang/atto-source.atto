@@ -216,3 +216,14 @@ An invalid index rejects closed programs with -61 and traps at runtime.
 Named reductions also accept a single stored Boolean array. Whole-array
 assignment, passing arrays by value, nested arrays and resizing are outside
 this bootstrap subset.
+
+### Atto parser experiment
+
+The executable fixture tests/fixtures/span_parser.atto scans up to eight
+ASCII bytes into local arrays of kinds and half-open source spans. It
+parses unsigned decimals, spaces, addition and multiplication with normal
+precedence. The packed base-128 input is a temporary scalar calling
+convention. Invalid input returns a negative offset diagnostic. The tests
+compare valid results against both independent expected values and the C
+Pratt parser and exercise unseen native inputs. The production driver
+still uses the C parser.

@@ -1,0 +1,57 @@
+// Stage 0 executable parser experiment. Up to eight ASCII bytes are
+// packed little endian in base 128. Offsets are zero-based, end exclusive.
+// Negative results encode -(first invalid offset + 1).
+fnc parse_digits(int input, int size): int {
+    if size < 1 || size > 8 || input < 0 {return -1;}
+    let remaining=input;
+    let bytes=[0,0,0,0,0,0,0,0];
+    let i=0;
+    while i<size {
+        set bytes[i]=Integer.rem(remaining,128);
+        set remaining=remaining/128;
+        set i=i+1;
+    }
+    if remaining neq 0 {return -1;}
+
+    // Token arena. Decimal spans refer to the immutable source bytes.
+    let kind=[0,0,0,0,0,0,0,0];
+    let starts=[0,0,0,0,0,0,0,0];
+    let ends=[0,0,0,0,0,0,0,0];
+    let count=0;
+    set i=0;
+    while i<size {
+        if bytes[i] eq 32 {set i=i+1; continue;}
+        set starts[count]=i;
+        if bytes[i]>=48 && bytes[i]<=57 {
+            set kind[count]=2;
+            while i<size && bytes[i]>=48 && bytes[i]<=57 {set i=i+1;}
+        } else {
+            set kind[count]=bytes[i];
+            if kind[count] neq 43 && kind[count] neq 42 {return -1-i;}
+            set i=i+1;
+        }
+        set ends[count]=i;
+        set count=count+1;
+    }
+
+    // Parse sum := product ('+' product)* and product := number ('*' number)*.
+    let sum=0;
+    let product=1;
+    set i=0;
+    while i<count {
+        if kind[i] neq 2 {return -1-starts[i];}
+        let value=0;
+        let pos=starts[i];
+        while pos<ends[i] {
+            set value=value*10+bytes[pos]-48;
+            set pos=pos+1;
+        }
+        set product=product*value;
+        set i=i+1;
+        if i eq count {return sum+product;}
+        if kind[i] eq 2 {return -1-starts[i];}
+        if kind[i] eq 43 {set sum=sum+product; set product=1;}
+        set i=i+1;
+    }
+    return -1-size;
+}
