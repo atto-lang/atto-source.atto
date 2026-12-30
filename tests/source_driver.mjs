@@ -62,6 +62,13 @@ const unit = expr => 'pub fnc main(): int { return '+expr+'; }';
 const fn = 'fnc sub(int x,int y): int { return x-y; }';
 const locals=body=>'pub fnc main(): int { '+body+' }';
 const good = [
+    [locals('let x=0; while x < 42 { set x=x+1; } return x;'),42n],
+    [locals('let x=7; while false { set x=9223372036854775807+1; } return x;'),7n],
+    [locals('let x=1; const old=x; while x<4 {set x=x+1;} while x>2 {set x=x-1;} return old+x;'),3n],
+    [locals('let b=true; while b {set b=false;} return if b then 0 else 42 fi;'),42n],
+    [locals('let x=0; while if x<4 then true else false fi {set x=if x<2 then x+2 else x+1 fi;} return x;'),4n],
+    [locals('let x=0; while x<4096 {set x=x+1;} return x;'),4096n],
+    [locals('let x=0; while x<10 {set x=step(x);} return x;')+'fnc step(int i):int{return i+2;}',10n],
     [unit('if 2+3*4 eq 14 then 42 else 0 fi'),42n],
     [unit('if -1 < 0 then if 5 >= 5 then 7 else 3 fi else 99 fi'),7n],
     [unit('if false then 1 else ifnot 3 > 4 then 8 else 9 fi fi'),8n],
@@ -158,6 +165,22 @@ int main(int argc, char **argv) {
         assert.equal(spawnSync(exe,['0',max],{timeout:5000}).signal,'SIGILL');
     }
     console.log('Conditional runtime probe passed at -O0 and -O2');
+    const loop=driverRun('--program','fnc count(int a,int b): int {let x=a; while x<b {set x=x+1;} return x;}'+unit('count(1,2)'));
+    assert.equal(loop.status,0,loop.stderr.toString());
+    const wrapper=readFileSync(file,'utf8').split('define i64 @probe(')[1];
+    writeFileSync(file,loop.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
+        '\ndefine i64 @probe('+wrapper);
+    for(const level of ['-O0','-O2']) {
+        const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
+        assert.equal(build.status,0,build.stderr.toString());
+        for(const [a,b,want] of [['-2','9','9'],['42','0','42'],['0','4096','4096']]) {
+            const r=spawnSync(exe,[a,b],{timeout:5000});
+            assert.equal(r.status,0);
+            assert.equal(r.stdout.toString(),want);
+        }
+        assert.equal(spawnSync(exe,['0','4097'],{timeout:5000}).signal,'SIGILL');
+    }
+    console.log('Loop runtime probe passed at -O0 and -O2');
 
 }
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
@@ -198,6 +221,13 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [locals('let x=0; while x<4097 {set x=x+1;} return x;'),-50],
+    [locals('let x=0; while true {set x=x;} return x;'),-50],
+    [locals('let x=0; while x {set x=1;} return x;'),-58],
+    [locals('let x=0; while false {set x=true;} return x;'),-58],
+    [locals('val x=0; while false {set x=1;} return x;'),-57],
+    [locals('let x=0; while true {set x=1;set x=2;} return x;'),-40],
+    [locals('let x=9223372036854775807; while true {set x=x+1;} return x;'),-52],
     [unit('if 1 then 2 else 3 fi'),-58],
     [unit('if true then 2 else false fi'),-58],
     [unit('if true then 2 else missing() fi'),-53],

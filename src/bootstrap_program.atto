@@ -61,6 +61,7 @@ pub fnc seed_program_word(int word): int {
     if word eq 13041 then return 147; fi // eq
     if word eq 1815281 then return 148; fi // neq
     if word eq 4049845451251 then return 151; fi // unless
+    if word eq 32163657317 then return 152; fi // while
     return seed_unit_word(word);
 }
 
@@ -105,4 +106,9 @@ pub fnc seed_arm_type(int predicate, int yes_type, int no_type): int {
     if yes_type eq 1 then return 1; fi
     if yes_type eq 2 then return 2; fi
     return -58;
+}
+
+// The adapter and generated code use the same body-entry limit.
+pub fnc seed_loop_limit(): int {
+    return 4096;
 }
