@@ -4,6 +4,8 @@
 #include <stdlib.h>
 
 extern int64_t seed_lex_step(int64_t,int64_t,int64_t,int64_t);
+extern int64_t seed_program_step(int64_t,int64_t,int64_t,int64_t);
+extern int64_t seed_program_word(int64_t);
 extern int64_t seed_unit_word(int64_t);
 extern int64_t seed_unit_step(int64_t,int64_t);
 extern int64_t seed_prec_feed(int64_t,int64_t,int64_t);
@@ -19,13 +21,13 @@ static int reject(Diagnostic d) {
     return EXIT_FAILURE;
 }
 
-static Token next_token(Source src, size_t *cursor) {
+static Token next_token(Source src, size_t *cursor, int wide) {
     size_t start = *cursor;
     int pending = 0;
     for (;;) {
         size_t pos = *cursor;
         int b = pos == src.length ? -1 : src.bytes[pos];
-        int64_t step = seed_lex_step(start,pos,pending,b);
+        int64_t step = wide ? seed_program_step(start,pos,pending,b) : seed_lex_step(start,pos,pending,b);
         if (step < 0) return (Token){(int)step,pos,pos+(pos<src.length)};
         if (step == 3 && pos == src.length && !pending) return (Token){3,pos,pos};
         if (step <= 2 && pos < src.length) {
@@ -44,7 +46,7 @@ static Token next_token(Source src, size_t *cursor) {
         if (kind == 1 && end-start <= 6) {
             int64_t word = 0;
             for (size_t i=start; i<end; ++i) word = word*128 + src.bytes[i];
-            kind = (int)seed_unit_word(word);
+            kind = (int)(wide ? seed_program_word(word) : seed_unit_word(word));
         }
         return (Token){kind,start,end};
     }
@@ -55,7 +57,7 @@ static int compile(Source src) {
     int phase = 0;
     int64_t fragment = -1;
     for (;;) {
-        Token t = next_token(src,&cursor);
+        Token t = next_token(src,&cursor,0);
         int next = t.kind < 0 ? t.kind : (int)seed_unit_step(phase,t.kind);
         if (next < 0) return reject((Diagnostic){next,t.start,t.end});
         if (phase == 8) expr_start = t.end;

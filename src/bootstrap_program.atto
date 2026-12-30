@@ -23,3 +23,45 @@ pub fnc seed_sleb_group(int value): int {
 pub fnc seed_sleb_tail(int value): int {
     return value >> 7;
 }
+
+// The legacy single-expression scanner stays unchanged. In the wider
+// profile @ is a delimiter, even when it touches the following name.
+pub fnc seed_program_step(int start, int cursor, int pending, int b): int {
+    if b neq 64 then return seed_lex_step(start, cursor, pending, b); fi
+    val step: int = seed_lex_step(start, cursor, pending, 59);
+    if step < 0 then return step; fi
+    if pending neq 0 then return step; fi
+    return step + 5;
+}
+
+// Identifiers are folded in base 128 by the source adapter.
+pub fnc seed_program_word(int word): int {
+    if word eq 26809711092 then return 133; fi // const
+    if word eq 1782516 then return 134; fi // let
+    if word eq 1945836 then return 135; fi // val
+    if word eq 1800948 then return 136; fi // mut
+    if word eq 12531 then return 137; fi // as
+    if word eq 1897204 then return 138; fi // set
+    return seed_unit_word(word);
+}
+
+// Prior binding: 0 absent, 1 fixed, 2 let. The result is the new
+// binding mode or a diagnostic. No implicit declaration by assignment.
+pub fnc seed_binding_mode(int keyword, int prior): int {
+    if prior < 0 then return -51; fi
+    if prior > 2 then return -51; fi
+    if keyword eq 138 then
+        if prior neq 2 then return -57; fi
+        return 2;
+    fi
+    if keyword eq 134 then
+        if prior eq 1 then return -51; fi
+        return 2;
+    fi
+    if prior neq 0 then return -51; fi
+    if keyword eq 131 then return 1; fi
+    if keyword eq 133 then return 1; fi
+    if keyword eq 135 then return 1; fi
+    if keyword eq 64 then return 1; fi
+    return -40;
+}

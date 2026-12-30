@@ -60,7 +60,14 @@ try {
 // Wider integer-only profile. Compare all 64 bits before checking POSIX status.
 const unit = expr => 'pub fnc main(): int { return '+expr+'; }';
 const fn = 'fnc sub(int x,int y): int { return x-y; }';
+const locals=body=>'pub fnc main(): int { '+body+' }';
 const good = [
+    [locals('let x=10; const old=x; set x=x+2; let x=x*2; return x+old;'),34n],
+    [locals('@a=5; @ mut b=6; @mut c=7; return a+b+c;'),18n],
+    [locals('int a=3; val b:int=4; const mut c as int=5; return a*b+c;'),17n],
+    [locals('let mut int x=2; set x=x*x; return x;'),4n],
+    [locals('val mut n=42; return n;'),42n],
+    [locals('let x=sub(8,3); let x=sub(x,1); return x;')+fn,4n],
     [readFileSync('tests/fixtures/calculate.atto'),42n],
     [unit('sub(9,sub(8,6))')+fn,7n],
     [unit('-(12-3)*+2'),-18n],
@@ -120,6 +127,10 @@ try {
     for (const [input,v] of good) {
         const p=driverRun('--program',input);
         assert.equal(p.status,0,String(input)+': '+p.stderr);
+        if(String(input).includes('val mut n')) {
+            const pos=String(input).indexOf('mut');
+            assert.deepEqual(JSON.parse(p.stderr),{warning:'redundant_mut',start:pos,end:pos+3});
+        } else assert.equal(p.stderr.length,0);
         const ir=p.stdout.toString();
         assert.match(ir,/define internal i64 @f0\(/);
         assert.match(ir,/define i64 @atto_entry\(\) \{\n  %r = call i64 @f[0-9]+\(\)/);
@@ -149,6 +160,15 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    ...['const','const mut','val','@','@mut','int'].map(k=>[locals(k+' x=1; set x=2; return x;'),-57]),
+    [locals('set missing=3; return 0;'),-57],
+    [locals('let x=1; x=2; return x;'),-40],
+    [locals('val x=1; let x=2; return x;'),-51],
+    [locals('let x=1; const x=2; return x;'),-51],
+    [locals('let x=x+1; return x;'),-53],
+    [locals('let x=1; set x=9223372036854775807+1; return 0;'),-52],
+    [locals('const x: bool=1; return x;'),-40],
+    [locals('let x=1; '+'set x=x+1; '.repeat(64)+'return x;'),-50],
     [unit('9223372036854775808'),-52],[unit('9223372036854775807+1'),-52],
     [unit('-9223372036854775808-1'),-52],[unit('3037000500*3037000500'),-52],
     [unit('-(-9223372036854775808)'),-52],[unit('1 2'),-40],

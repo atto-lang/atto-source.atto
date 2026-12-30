@@ -4,6 +4,7 @@
 #include <string.h>
 #include <setjmp.h>
 
+extern int64_t seed_binding_mode(int64_t,int64_t);
 extern int publish_module(void);
 extern int64_t seed_emit_llvm(int64_t,int64_t,int64_t,int64_t);
 extern int64_t seed_infix_power(int64_t);
@@ -22,7 +23,7 @@ typedef struct {
 } Expr;
 typedef struct {
     Token name, names[SLOTS];
-    int arity, count, init[SLOTS], result;
+    int arity, count, init[SLOTS], mode[SLOTS], result;
     int visiting;
 } Function;
 typedef struct {
@@ -44,9 +45,8 @@ static int same(Program *p, Token a, Token b) {
     return len==b.end-b.start && !memcmp(p->src.bytes+a.start,p->src.bytes+b.start,len);
 }
 static void advance(Program *p) {
-    Token t=next_token(p->src,&p->cursor);
+    Token t=next_token(p->src,&p->cursor,1);
     if(t.kind<0) fail_at(p,t,t.kind);
-    if(t.kind==1 && t.end-t.start==5 && !memcmp(p->src.bytes+t.start,"const",5)) t.kind=133;
     p->tok=t;
 }
 static Token take(Program *p,int k) {
@@ -62,12 +62,13 @@ static int node(Program *p, Expr e) {
     return p->used++;
 }
 static int lookup(Program *p,Function *f,Token t) {
-    for(int i=0;i<f->count;i++) if(same(p,t,f->names[i])) return i;
+    for(int i=f->count-1;i>=0;i--) if(same(p,t,f->names[i])) return i;
     return -1;
 }
-static void bind_slot(Program *p,Function *f,Token t,int init) {
+static void bind_slot(Program *p,Function *f,Token t,int init,int mode) {
     if(f->count==SLOTS) fail_at(p,t,-50);
-    if(lookup(p,f,t)>=0) fail_at(p,t,-51);
+    if(init<0 && lookup(p,f,t)>=0) fail_at(p,t,-51);
+    f->mode[f->count]=mode;
     f->names[f->count]=t;
     f->init[f->count++]=init;
 }
@@ -128,6 +129,39 @@ static int expression(Program *p,Function *f,int min,int depth) {
     }
 }
 
+enum LocalToken { INT_TYPE=131, FIXED=133, LET, VAL, MUT, AS, SET };
+
+static void local_statement(Program *p, Function *f) {
+    int kw=p->tok.kind;
+    advance(p);
+    int typed=kw==INT_TYPE;
+    if(!typed && kw!=SET) {
+        if(p->tok.kind==MUT) {
+            Token mut=take(p,MUT);
+            if(kw==VAL)
+                fprintf(stderr,"{\"warning\":\"redundant_mut\",\"start\":%zu,\"end\":%zu}\n",mut.start,mut.end);
+        }
+        if(p->tok.kind==INT_TYPE) {
+            typed=1;
+            advance(p);
+        }
+    }
+    Token name=take(p,1);
+    if(!typed && kw!=SET && (p->tok.kind==':' || p->tok.kind==AS)) {
+        advance(p);
+        take(p,INT_TYPE);
+    }
+    int old=lookup(p,f,name);
+    int mode=(int)seed_binding_mode(kw,old<0 ? 0 : f->mode[old]);
+    if(mode<0) fail_at(p,name,mode);
+    take(p,'=');
+    // Parse against the previous environment. Both shadowing and explicit
+    // replacement create a fresh SSA version after evaluating the RHS.
+    int init=expression(p,f,1,0);
+    take(p,';');
+    bind_slot(p,f,name,init,mode);
+}
+
 static void declaration(Program *p) {
     if(p->nf==FUNCTIONS) fail_at(p,p->tok,-50);
     int visible=p->tok.kind==128;
@@ -144,22 +178,16 @@ static void declaration(Program *p) {
     if(p->tok.kind!=')') for(;;) {
         if(f->count==ARGS) fail_at(p,p->tok,-50);
         take(p,131);
-        bind_slot(p,f,take(p,1),-1);
+        bind_slot(p,f,take(p,1),-1,1);
         if(p->tok.kind!=',') break;
         advance(p);
     }
     f->arity=f->count;
     if(f->name.kind==130 && f->arity) fail_at(p,f->name,-54);
     take(p,')'); take(p,':'); take(p,131); take(p,'{');
-    while(p->tok.kind==133) {
-        advance(p);
-        if(p->tok.kind==131) advance(p);
-        Token name=take(p,1);
-        take(p,'=');
-        int init=expression(p,f,1,0);
-        take(p,';');
-        bind_slot(p,f,name,init);
-    }
+    while(p->tok.kind==FIXED || p->tok.kind==LET || p->tok.kind==VAL ||
+          p->tok.kind=='@' || p->tok.kind==INT_TYPE || p->tok.kind==SET)
+        local_statement(p,f);
     take(p,132);
     f->result=expression(p,f,1,0);
     take(p,';'); take(p,'}');

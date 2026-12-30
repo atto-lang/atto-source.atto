@@ -59,3 +59,20 @@ output adapter implements only literal, integer formatting and immediate
 print operations. It buffers at most 2 MiB before publishing. It is
 unsuitable for escaping string handles or concurrent output. Output failure has code -56. The original
 no-flag mode continues to use the older C wrapper.
+
+## Scalar local bindings
+
+The program profile accepts inferred, prefix-typed, colon-typed and
+name-first as-typed integer declarations. Type-first int is implicit const.
+The @ shorthand admits optional whitespace. val and const mut are fixed
+bindings with identical scalar behavior. A redundant val mut emits one
+redundant_mut warning pointing to mut. This profile has no mutable interior
+for integers.
+
+A second let in the same scope shadows a let. The initializer reads the old
+environment. Explicit set x = expr replaces a let, while bare assignment
+is rejected. Mixed qualifier collisions are conservatively rejected.
+Parameters are fixed. Each local version, including a set, consumes one of
+64 slots. Code -57 denotes replacement of a fixed or missing name. An
+earlier initializer still executes if its result is subsequently shadowed.
+The profile does not implement set!, nested scopes or reference types.
