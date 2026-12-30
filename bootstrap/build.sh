@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 [[ "$pin" =~ ^[0-9a-f]{64}$ && "$(sha256sum "$compiler" | cut -d' ' -f1)" == "$pin" ]]
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+node bootstrap/embed_core.mjs > "$tmp/seed_core.h"
 {
   sed '/^\/\/ Compiler-internal proof decision/,$d' src/scalar_codegen.atto
   cat src/bootstrap_lexer.atto src/bootstrap_precedence.atto src/bootstrap_unit.atto src/bootstrap_program.atto
@@ -15,7 +16,7 @@ trap 'rm -rf "$tmp"' EXIT
 "$compiler" "$tmp/unit.atto" > "$tmp/unit.ll"
 grep '^define ' "$tmp/unit.ll"
 clang=${CLANG:-clang-15}
-"$clang" -std=c11 -Wall -Wextra -Werror -c bootstrap/source_driver.c -o "$tmp/driver.o"
+"$clang" -std=c11 -Wall -Wextra -Werror -I"$tmp" -c bootstrap/source_driver.c -o "$tmp/driver.o"
 "$compiler" src/bootstrap_emit.atto > "$tmp/emit.ll"
 grep -q '^define i64 @seed_emit_llvm(' "$tmp/emit.ll"
 "${OPT:-opt-15}" -S -passes='internalize,globaldce' \

@@ -6,6 +6,12 @@
   },
   "units": [
     {
+      "source": "stdlib/alloc/policy/arena_lifecycle.atto",
+      "output": "stdlib/alloc/policy/arena_lifecycle.atto",
+      "source_sha256": "0646fab42e50896d7cb7910e8805b7f5a8452578e6026699b9ad658252585723",
+      "output_sha256": "0646fab42e50896d7cb7910e8805b7f5a8452578e6026699b9ad658252585723"
+    },
+    {
       "source": "stdlib/core/byte_bounds.atto",
       "output": "stdlib/core/byte_bounds.atto",
       "source_sha256": "7465eb4b8e3325957d47fd0fc92206e75231c1ad140b5605cec56c5262cb5c7e",
@@ -28,6 +34,12 @@
       "output": "stdlib/perf_ids.atto",
       "source_sha256": "f9af48da6e11ad22469c7274370e42ec42e5c78f2860fef0dd39fa38f99c7d51",
       "output_sha256": "f9af48da6e11ad22469c7274370e42ec42e5c78f2860fef0dd39fa38f99c7d51"
+    },
+    {
+      "source": "stdlib/std/stream_watermarks.atto",
+      "output": "stdlib/std/stream_watermarks.atto",
+      "source_sha256": "8814fd504c414006570ae06b4059b777c84ef02882f6175978bb472a2bf1e6f6",
+      "output_sha256": "8814fd504c414006570ae06b4059b777c84ef02882f6175978bb472a2bf1e6f6"
     }
   ]
 }

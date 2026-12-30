@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdtempSync,writeFileSync,rmSync,openSync,closeSync,readFileSync} from 'node:fs';
@@ -94,7 +95,27 @@ const readByte='fnc read(Array<byte> data,int i):int {return data[i];}';
 const point='define struct Point as int x; int y; end ';
 const fullArray='['+Array(64).fill(0).join(',')+']';
 const sixArrays=Array.from({length:6},(_,i)=>'let a'+i+'='+fullArray+';').join('');
+const contracts=JSON.parse(readFileSync('tests/fixtures/bootstrap-contracts.json','utf8'));
+for(const c of contracts.scalar) {
+    const bytes=Buffer.from(c.source);
+    assert.equal(createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex'),c.git_blob_sha1,c.id);
+}
+const sizes='import module sizes from "atto.core/size_math";\n';
+const bounds='import module bounds from "core/byte_bounds.atto";\n';
+const arena='import module a from "atto.alloc/arena_lifecycle";';
+const water='import module w from "atto.std/stream_watermarks";';
 const good = [
+    [arena+unit('if a.arena_can_free(true,true,0,0,0,0,0) && !a.arena_can_free(true,true,0,1,0,0,0) then 42 else 0 fi'),42n,['--allocator-provider=bounded-arena']],
+    [water+unit('if w.stream_should_pause(8,8) && !w.stream_can_accept(9223372036854775807,1,9223372036854775807) then 42 else 0 fi'),42n,['--profile=std']],
+    [water+arena+unit('if w.stream_may_resume(3,4,10) then a.arena_next_generation(41,50) else 0 fi'),42n,['--profile=std','--allocator-provider=bounded-arena']],
+    ...contracts.scalar.filter(c=>c.kind==='positive').map(c=>[c.source,BigInt(c.expected_i64)]),
+    [sizes+unit('sizes.clamp_int(99,0,42)'),42n],
+    [unit('if 1 != 2 then 42 else 0 fi'),42n],
+    [sizes+bounds+unit('if sizes.size_mul_fits(12,4,48) && !sizes.size_add_fits(9223372036854775807,1,9223372036854775807) && bounds.byte_range_valid(4,3,1) then 42 else 0 fi'),42n],
+    [sizes+'fnc clamp_int(int x):int {return x;}'+unit('sizes.clamp_int(99,0,40)+clamp_int(2)'),42n],
+    ['import module id from "atto.core/identity";'+unit('id.identity(42)'),42n],
+    [contracts.core['stdlib/core/size_math.atto']+unit('if size_mul_fits(12,4,48) && !size_mul_fits(12,5,48) && size_mul_fits(0,9223372036854775807,0) then clamp_int(99,0,42) else 0 fi'),42n],
+    [contracts.core['stdlib/core/byte_bounds.atto']+unit('if byte_u8_valid(255) && !byte_range_valid(9223372036854775807,9223372036854775807,1) then 42 else 0 fi'),42n],
     [readByte+unit('read([0,128,255],2)'),255n],
     [unit('length([])')+'fnc length(Array<byte> x):int {return x.length;}',0n],
     [readByte+'fnc outer(Array<byte> a):int {return read([42],0)+read(a,1)+a[0];}'+unit('outer([7,128])'),177n],
@@ -233,8 +254,8 @@ for (let n=6n;n<=62n;n+=7n) {
     for (const v of [k-1n,k,-k,-k-1n]) good.push([unit(String(v)),v]);
 }
 for (const v of [0n,-1n,9223372036854775807n,-9223372036854775808n]) good.push([unit(String(v)),v]);
-function driverRun(mode,input) {
-    return spawnSync(resolve(driver),[mode],{input,timeout:5000});
+function driverRun(mode,input,flags=[]) {
+    return spawnSync(resolve(driver),[mode,...flags],{input,timeout:5000});
 }
 function signedLeb(v) {
     const bytes=[];
@@ -498,8 +519,8 @@ for(const [source,want] of [...samples,...errors]) {
 }
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
 try {
-    for (const [input,v] of good) {
-        const p=driverRun('--program',input);
+    for (const [input,v,flags] of good) {
+        const p=driverRun('--program',input,flags);
         assert.equal(p.status,0,String(input)+': '+p.stderr);
         if(String(input).includes('val mut n')) {
             const pos=String(input).indexOf('mut');
@@ -512,7 +533,7 @@ try {
             assert.match(ir,/define internal i64 @f0\(i64 %call_depth, i64 %v0, i64 %v1\)/);
             assert.match(ir,/call i64 @f0\(i64 %child_depth, i64 %v[0-9]+, i64 %v[0-9]+\)/);
         }
-        const leb=driverRun('--sleb',input);
+        const leb=driverRun('--sleb',input,flags);
         assert.equal(leb.status,0,leb.stderr.toString());
         assert.deepEqual(leb.stdout,signedLeb(v));
         if (clang) {
@@ -533,7 +554,28 @@ try {
         }
     }
 } finally {rmSync(work,{recursive:true,force:true});}
+for(const [profile,src,code] of [
+    ['core','import module f from "atto.std/fs";',-64],
+    ['std','import module f from "atto.std/fs";',-65],
+    ['std','import module b from "atto.alloc/byte_region";',-63],
+    ['std','import module actors from "atto.runtime.actor";',-66]
+]) {
+    const result=spawnSync(driver,['--program','--profile='+profile],{input:src+unit('0')});
+    assert.equal(result.status,1);
+    assert.equal(result.stdout.length,0);
+    assert.equal(JSON.parse(result.stderr).code,code);
+}
 const bad=[
+    [arena+unit("1"),-63],[water+unit("1"),-64],
+    ...contracts.reject.map(c=>[c.source,c.code]),
+    ...contracts.scalar.filter(c=>c.kind==='negative').map(c=>[c.source,c.id.includes('overflow')?-52:c.id.includes('reassignment')?-40:-1]),
+    [sizes+unit('clamp_int(0,1,2)'),-53],
+    [sizes+unit('sizes.byte_u8_valid(1)'),-53],
+    [sizes+sizes+unit('1'),-51],
+    ['import module a from "atto.core/../std/fs";'+unit('1'),-62],
+    ['import module a from pkg "core.size_math";'+unit('1'),-62],
+    ['import module a from "ores.core/size_math";'+unit('1'),-62],
+    [locals('let x=0; while false do set x <- 2; return 0;'),-40],
     [readByte+unit('read([],0)'),-61],
     [readByte+unit('read([1],-1)'),-61],
     [readByte+unit('read([1],1)'),-61],

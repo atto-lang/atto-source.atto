@@ -31,6 +31,7 @@ typedef struct {
     int64_t value;
 } Expr;
 typedef struct {
+    int module, exported;
     Token name, names[SLOTS];
     int arity, count, extra, init[SLOTS], mode[SLOTS], result;
     Type types[SLOTS], returns;
@@ -43,6 +44,8 @@ typedef struct {
     int count;
 } Shape;
 typedef struct {
+    Token aliases[6];
+    int module, hosted, provider;
     Source views[ARGS];
     unsigned char data[LIMIT];
     size_t data_used;
@@ -88,9 +91,9 @@ static void advance(Program *p) {
         t.kind=t.kind=='&'?AND_K:OR_K;
         t.end=++p->cursor;
     }
-    if((t.kind=='<' || t.kind=='>' || t.kind=='=') &&
+    if((t.kind=='<' || t.kind=='>' || t.kind=='!' || t.kind=='=') &&
        p->cursor<p->src.length && p->src.bytes[p->cursor]=='=') {
-        t.kind=t.kind=='<' ? LE_K : t.kind=='>' ? GE_K : EQ_K;
+        t.kind=t.kind=='<' ? LE_K : t.kind=='>' ? GE_K : t.kind=='!' ? NE_K : EQ_K;
         t.end=++p->cursor;
     }
     p->tok=t;
@@ -101,6 +104,57 @@ static Token take(Program *p,int k) {
     advance(p);
     return t;
 }
+#include "seed_core.h"
+
+// Select only compiler-owned, hash-checked sources. Never fall back to disk.
+static int module_alias(Program *p,Token name) {
+    if(p->module) return 0;
+    for(int i=1;i<=5;i++)
+        if(p->aliases[i].kind && same(p,name,p->aliases[i])) return i;
+    return 0;
+}
+static void import_unit(Program *p) {
+    advance(p);
+    if(!word(p,p->tok,"module")) fail_at(p,p->tok,-62);
+    advance(p);
+    Token alias=take(p,1);
+    if(module_alias(p,alias)) fail_at(p,alias,-51);
+    if(!word(p,p->tok,"from")) fail_at(p,p->tok,-62);
+    const unsigned char *s=p->src.bytes;
+    size_t n=p->src.length, i=p->cursor;
+    while(i<n && strchr(" \t\r\n",s[i]) && s[i]) i++;
+    if(i==n || (s[i]!='"' && s[i]!=39)) fail_at(p,p->tok,-62);
+    unsigned char quote=s[i++];
+    size_t start=i;
+    while(i<n && s[i]!=quote) i++;
+    Token path={1,start,i};
+    if(i==n || i-start>=96 || memchr(s+start,0,i-start)) fail_at(p,path,-62);
+    char unit[96]={0};
+    memcpy(unit,s+start,i-start);
+    char *key=unit;
+    if(!strncmp(key,"atto.",5)) key+=5;
+    size_t len=strlen(key);
+    if(len>5 && !strcmp(key+len-5,".atto")) key[len-5]=0;
+    if(!strcmp(unit,"atto.runtime.actor")) fail_at(p,path,-66);
+    if(!strncmp(key,"alloc/",6) && !p->provider) fail_at(p,path,-63);
+    if(!strncmp(key,"std/",4) && !p->hosted) fail_at(p,path,-64);
+    int id=0;
+    for(int k=1;k<=5;k++) if(!strcmp(key,core_names[k])) id=k;
+    if(!id) fail_at(p,path,!strncmp(key,"std/",4)?-65:-62);
+    if(p->aliases[id].kind) fail_at(p,alias,-51);
+    p->aliases[id]=alias;
+    p->cursor=i+1;
+    advance(p);
+    take(p,';');
+}
+
+static void assignment(Program *p,int update) {
+    if(update && p->tok.kind=='<' && p->cursor<p->src.length && p->src.bytes[p->cursor]=='-') {
+        p->cursor++;
+        advance(p);
+    } else take(p,'=');
+}
+
 static int node(Program *p, Expr e) {
     if(p->used==NODES) fail_at(p,e.at,-50);
     if(!e.type) e.type=I64;
@@ -250,7 +304,14 @@ static int expression(Program *p,Function *f,int min,int depth) {
     } else if(t.kind==1) {
         advance(p);
         int slot=lookup(p,f,t);
-        if(p->tok.kind=='(' && reduction(p,t)) {
+        int module=p->module;
+        if(slot<0 && p->tok.kind=='.' && module_alias(p,t)) {
+            module=module_alias(p,t);
+            advance(p);
+            t=take(p,1);
+            if(p->tok.kind!='(') fail_at(p,t,-53);
+        }
+        if(!module && p->tok.kind=='(' && reduction(p,t)) {
             if(slot>=0) fail_at(p,t,-53);
             lhs=reduce_call(p,f,t,reduction(p,t),depth+1);
         } else if(p->tok.kind=='.' && slot>=0 && f->types[slot]==BYTES) {
@@ -280,7 +341,7 @@ static int expression(Program *p,Function *f,int min,int depth) {
         } else if(p->tok.kind=='(') {
             if(slot>=0) fail_at(p,t,-53);
             advance(p);
-            Expr call={.op=CALL,.at=t};
+            Expr call={.op=CALL,.at=t,.value=module};
             if(p->tok.kind!=')') for(;;) {
                 if(call.argc==ARGS) fail_at(p,p->tok,-50);
                 int arg=p->tok.kind=='['?byte_literal(p):expression(p,f,1,depth+1);
@@ -416,13 +477,13 @@ static void local_statement(Program *p, Function *f) {
         if(!f->length[old] || p->tok.kind!='[') fail_at(p,name,-58);
         advance(p);
         int index=expression(p,f,1,0);
-        take(p,']'); take(p,'=');
+        take(p,']'); assignment(p,1);
         int value=expression(p,f,1,0);
         take(p,';');
         node(p,(Expr){.op=PUT,.at=name,.slot=old,.left=index,.right=value});
         return;
     }
-    take(p,'=');
+    assignment(p,kw==SET);
     if(shape) {
         construct(p,f,shape,name,mode);
         return;
@@ -480,10 +541,16 @@ static int statements(Program *p,Function *f,int depth,int loop) {
             int head=node(p,(Expr){.op=LOOP_HEAD,.at=t,.slot=depth});
             int cond=expression(p,f,1,0);
             node(p,(Expr){.op=LOOP_TEST,.at=t,.left=cond,.slot=head});
-            if(p->tok.kind==DO_K) advance(p);
-            take(p,'{');
+            int has_do=p->tok.kind==DO_K;
+            if(has_do) advance(p);
+            int braces=p->tok.kind=='{';
+            if(braces || !has_do) take(p,'{');
             statements(p,f,depth+1,head);
-            take(p,'}');
+            if(braces) take(p,'}');
+            else {
+                if(!word(p,p->tok,"done")) fail_at(p,p->tok,-40);
+                advance(p);
+            }
             int end=node(p,(Expr){.op=LOOP_RESULT,.at=t,.slot=head});
             p->nodes[head].right=end;
         } else if(t.kind==IF_K || t.kind==IFNOT_K || t.kind==UNLESS_K) {
@@ -532,29 +599,43 @@ static void declaration(Program *p) {
     if(visible) advance(p);
     take(p,129);
     Function *f=&p->fn[p->nf];
+    f->module=p->module;
+    f->exported=visible;
     f->name=p->tok;
     if(reduction(p,f->name)) fail_at(p,f->name,-51);
-    if(p->tok.kind==130 && visible) p->entry=p->nf;
+    if(p->tok.kind==130 && visible && !p->module) p->entry=p->nf;
     else if(p->tok.kind!=1) fail_at(p,p->tok,-40);
-    for(int i=0;i<p->nf;i++) if(same(p,f->name,p->fn[i].name)) fail_at(p,f->name,-51);
+    for(int i=0;i<p->nf;i++) if(p->fn[i].module==p->module && same(p,f->name,p->fn[i].name)) fail_at(p,f->name,-51);
     p->nf++;
     advance(p);
     take(p,'(');
     if(p->tok.kind!=')') for(;;) {
         if(f->count==ARGS) fail_at(p,p->tok,-50);
-        if(word(p,p->tok,"Array")) {
-            advance(p); take(p,'<');
-            if(!word(p,p->tok,"byte")) fail_at(p,p->tok,-58);
-            advance(p); take(p,'>');
-            f->types[f->count]=BYTES;
-        } else f->types[f->count]=scalar_type(p);
-        bind_slot(p,f,take(p,1),-1,1);
+        if(p->tok.kind==1 && !word(p,p->tok,"Array")) {
+            Token name=take(p,1);
+            take(p,':');
+            f->types[f->count]=scalar_type(p);
+            bind_slot(p,f,name,-1,1);
+        } else {
+            if(word(p,p->tok,"Array")) {
+                advance(p); take(p,'<');
+                if(!word(p,p->tok,"byte")) fail_at(p,p->tok,-58);
+                advance(p); take(p,'>');
+                f->types[f->count]=BYTES;
+            } else f->types[f->count]=scalar_type(p);
+            bind_slot(p,f,take(p,1),-1,1);
+        }
         if(p->tok.kind!=',') break;
         advance(p);
     }
     f->arity=f->count;
     if(f->name.kind==130 && f->arity) fail_at(p,f->name,-54);
-    take(p,')'); take(p,':'); f->returns=scalar_type(p);
+    take(p,')');
+    if(p->tok.kind=='-' && p->cursor<p->src.length && p->src.bytes[p->cursor]=='>') {
+        p->cursor++;
+        advance(p);
+    } else take(p,':');
+    f->returns=scalar_type(p);
     if(f->name.kind==130 && f->returns!=I64) fail_at(p,f->name,-58);
     take(p,'{');
     f->first=p->used;
@@ -575,7 +656,8 @@ static void resolve_calls(Program *p) {
         Expr *e=&p->nodes[i];
         if(e->op!=CALL) continue;
         int j=0;
-        while(j<p->nf && !same(p,e->at,p->fn[j].name)) j++;
+        while(j<p->nf && (p->fn[j].module!=e->value || !same(p,e->at,p->fn[j].name))) j++;
+        if(j<p->nf && e->value && !p->fn[j].exported) fail_at(p,e->at,-53);
         if(j==p->nf) fail_at(p,e->at,-53);
         if(e->argc!=p->fn[j].arity) fail_at(p,e->at,-54);
         e->slot=j;
@@ -900,15 +982,28 @@ static void lower_module(Program *p) {
     if(publish_module()!=0) fail_at(p,p->tok,-56);
 }
 
-static int program(Source src,int sleb) {
+static int program(Source src,int sleb,int hosted,int provider) {
     static Program arena;
     Program *p=&arena;
-    p->src=src; p->entry=-1; p->fuel=WORK;
+    static unsigned char combined[LIMIT];
+    memcpy(combined,src.bytes,src.length);
+    p->src=(Source){combined,src.length};
+    p->entry=-1; p->fuel=WORK; p->hosted=hosted; p->provider=provider;
     if(setjmp(p->escape)) return EXIT_FAILURE;
     advance(p);
+    while(word(p,p->tok,"import")) import_unit(p);
     while(word(p,p->tok,"define")) shape_declaration(p);
     while(p->tok.kind!=3) declaration(p);
     if(p->entry<0) fail_at(p,p->tok,-40);
+    for(int i=1;i<=5;i++) if(p->aliases[i].kind) {
+        p->module=i;
+        p->cursor=p->src.length;
+        if(core_sizes[i]>LIMIT-p->cursor) fail_at(p,p->aliases[i],-50);
+        memcpy(combined+p->cursor,core_units[i],core_sizes[i]);
+        p->src.length+=core_sizes[i];
+        advance(p);
+        while(p->tok.kind!=3) declaration(p);
+    }
     resolve_calls(p);
     check_types(p);
     int64_t value=invoke(p,p->entry,NULL);
