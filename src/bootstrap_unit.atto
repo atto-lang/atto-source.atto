@@ -1,0 +1,40 @@
+// Stage 0 single-function profile. Words are at most six ASCII bytes
+// folded in base 128. Longer identifiers stay generic.
+pub fnc seed_unit_word(int word): int {
+    if word eq 1850082 then return 128; fi // pub
+    if word eq 1685347 then return 129; fi // fnc
+    if word eq 230192366 then return 130; fi // main
+    if word eq 1734516 then return 131; fi // int
+    if word eq 3944367356270 then return 132; fi // return
+    return 1;
+}
+
+fnc unit_expect(int actual, int expected, int next_phase): int {
+    if actual neq expected then return -40; fi
+    return next_phase;
+}
+
+// Consume one whole token. Phase 9 admits a decimal expression.
+// Phase 11 requires EOF and phase 12 accepts. Never accept a prefix.
+pub fnc seed_unit_step(int phase, int kind): int {
+    if phase eq 9 then
+        if kind eq 59 then return 10; fi
+        if kind eq 2 then return 9; fi
+        if kind eq 43 then return 9; fi
+        if kind eq 45 then return 9; fi
+        if kind eq 42 then return 9; fi
+        return -41;
+    fi
+    if phase eq 0 then return unit_expect(kind, 128, 1); fi
+    if phase eq 1 then return unit_expect(kind, 129, 2); fi
+    if phase eq 2 then return unit_expect(kind, 130, 3); fi
+    if phase eq 3 then return unit_expect(kind, 40, 4); fi
+    if phase eq 4 then return unit_expect(kind, 41, 5); fi
+    if phase eq 5 then return unit_expect(kind, 58, 6); fi
+    if phase eq 6 then return unit_expect(kind, 131, 7); fi
+    if phase eq 7 then return unit_expect(kind, 123, 8); fi
+    if phase eq 8 then return unit_expect(kind, 132, 9); fi
+    if phase eq 10 then return unit_expect(kind, 125, 11); fi
+    if phase eq 11 then return unit_expect(kind, 3, 12); fi
+    return -42;
+}
