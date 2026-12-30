@@ -269,7 +269,7 @@ pub fnc main(): int {
 ```
 
 The build embeds the pinned Atto sources for identity, byte_bounds and
-size_math. Node is required at build time. Imports select from those three
+size_math. Node is required at build time. Core imports select from those three
 sources, with no filesystem or package fallback. A unit is parsed once
 and has a distinct function namespace. Only its public functions are
 callable through the alias. The combined input and selected units must
@@ -277,9 +277,13 @@ fit the 65536-byte scanner budget. The driver accepts both return annotation
 spellings, both scalar parameter orders, while/do/done and set with <-.
 
 After --program or --sleb, --profile=core is the default and --profile=std
-selects the hosted admission boundary. Stage 0 has no allocator provider,
-hosted service modules or implicit actor runtime. It rejects unsupported
-imports before executing any guest code.
+selects the hosted admission boundary. The hosted profile admits
+`atto.std/stream_watermarks`. The explicit
+`--allocator-provider=bounded-arena` selection admits the pure lifecycle
+checks in `atto.alloc/arena_lifecycle` under either profile. This selection
+does not create a heap or implement allocation. Neither unit performs I/O.
+All other hosted and allocation units remain unavailable. Imports are
+checked even when unused.
 
 | Code | Meaning |
 | --- | --- |

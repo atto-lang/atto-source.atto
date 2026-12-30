@@ -92,9 +92,18 @@ int main(int argc, char **argv) {
     size_t n = fread(bytes,1,sizeof bytes,stdin);
     if (ferror(stdin)) return reject((Diagnostic){-45,n,n});
     if (n > LIMIT) return reject((Diagnostic){-21,LIMIT,LIMIT+1});
-    int hosted=argc==3 && !strcmp(argv[2],"--profile=std");
-    if ((argc==2 || (argc==3 && (hosted || !strcmp(argv[2],"--profile=core")))) && (!strcmp(argv[1],"--program") || !strcmp(argv[1],"--sleb")))
-        return program((Source){bytes,n},!strcmp(argv[1],"--sleb"),hosted);
+    if(argc>=2 && (!strcmp(argv[1],"--program") || !strcmp(argv[1],"--sleb"))) {
+        int hosted=0, provider=0, profile=0;
+        for(int i=2;i<argc;i++) {
+            if(!profile && (!strcmp(argv[i],"--profile=std") || !strcmp(argv[i],"--profile=core"))) {
+                profile=1;
+                hosted=!strcmp(argv[i],"--profile=std");
+            } else if(!provider && !strcmp(argv[i],"--allocator-provider=bounded-arena")) {
+                provider=1;
+            } else return reject((Diagnostic){-62,0,0});
+        }
+        return program((Source){bytes,n},!strcmp(argv[1],"--sleb"),hosted,provider);
+    }
     if (argc!=1) return EXIT_FAILURE;
     return compile((Source){bytes,n});
 }

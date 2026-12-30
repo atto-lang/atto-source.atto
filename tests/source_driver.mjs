@@ -102,7 +102,12 @@ for(const c of contracts.scalar) {
 }
 const sizes='import module sizes from "atto.core/size_math";\n';
 const bounds='import module bounds from "core/byte_bounds.atto";\n';
+const arena='import module a from "atto.alloc/arena_lifecycle";';
+const water='import module w from "atto.std/stream_watermarks";';
 const good = [
+    [arena+unit('if a.arena_can_free(true,true,0,0,0,0,0) && !a.arena_can_free(true,true,0,1,0,0,0) then 42 else 0 fi'),42n,['--allocator-provider=bounded-arena']],
+    [water+unit('if w.stream_should_pause(8,8) && !w.stream_can_accept(9223372036854775807,1,9223372036854775807) then 42 else 0 fi'),42n,['--profile=std']],
+    [water+arena+unit('if w.stream_may_resume(3,4,10) then a.arena_next_generation(41,50) else 0 fi'),42n,['--profile=std','--allocator-provider=bounded-arena']],
     ...contracts.scalar.filter(c=>c.kind==='positive').map(c=>[c.source,BigInt(c.expected_i64)]),
     [sizes+unit('sizes.clamp_int(99,0,42)'),42n],
     [unit('if 1 != 2 then 42 else 0 fi'),42n],
@@ -249,8 +254,8 @@ for (let n=6n;n<=62n;n+=7n) {
     for (const v of [k-1n,k,-k,-k-1n]) good.push([unit(String(v)),v]);
 }
 for (const v of [0n,-1n,9223372036854775807n,-9223372036854775808n]) good.push([unit(String(v)),v]);
-function driverRun(mode,input) {
-    return spawnSync(resolve(driver),[mode],{input,timeout:5000});
+function driverRun(mode,input,flags=[]) {
+    return spawnSync(resolve(driver),[mode,...flags],{input,timeout:5000});
 }
 function signedLeb(v) {
     const bytes=[];
@@ -514,8 +519,8 @@ for(const [source,want] of [...samples,...errors]) {
 }
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
 try {
-    for (const [input,v] of good) {
-        const p=driverRun('--program',input);
+    for (const [input,v,flags] of good) {
+        const p=driverRun('--program',input,flags);
         assert.equal(p.status,0,String(input)+': '+p.stderr);
         if(String(input).includes('val mut n')) {
             const pos=String(input).indexOf('mut');
@@ -528,7 +533,7 @@ try {
             assert.match(ir,/define internal i64 @f0\(i64 %call_depth, i64 %v0, i64 %v1\)/);
             assert.match(ir,/call i64 @f0\(i64 %child_depth, i64 %v[0-9]+, i64 %v[0-9]+\)/);
         }
-        const leb=driverRun('--sleb',input);
+        const leb=driverRun('--sleb',input,flags);
         assert.equal(leb.status,0,leb.stderr.toString());
         assert.deepEqual(leb.stdout,signedLeb(v));
         if (clang) {
@@ -561,6 +566,7 @@ for(const [profile,src,code] of [
     assert.equal(JSON.parse(result.stderr).code,code);
 }
 const bad=[
+    [arena+unit("1"),-63],[water+unit("1"),-64],
     ...contracts.reject.map(c=>[c.source,c.code]),
     ...contracts.scalar.filter(c=>c.kind==='negative').map(c=>[c.source,c.id.includes('overflow')?-52:c.id.includes('reassignment')?-40:-1]),
     [sizes+unit('clamp_int(0,1,2)'),-53],

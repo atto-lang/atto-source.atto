@@ -44,8 +44,8 @@ typedef struct {
     int count;
 } Shape;
 typedef struct {
-    Token aliases[4];
-    int module, hosted;
+    Token aliases[6];
+    int module, hosted, provider;
     Source views[ARGS];
     unsigned char data[LIMIT];
     size_t data_used;
@@ -109,7 +109,7 @@ static Token take(Program *p,int k) {
 // Select only compiler-owned, hash-checked sources. Never fall back to disk.
 static int module_alias(Program *p,Token name) {
     if(p->module) return 0;
-    for(int i=1;i<=3;i++)
+    for(int i=1;i<=5;i++)
         if(p->aliases[i].kind && same(p,name,p->aliases[i])) return i;
     return 0;
 }
@@ -136,11 +136,11 @@ static void import_unit(Program *p) {
     size_t len=strlen(key);
     if(len>5 && !strcmp(key+len-5,".atto")) key[len-5]=0;
     if(!strcmp(unit,"atto.runtime.actor")) fail_at(p,path,-66);
-    if(!strncmp(key,"alloc/",6)) fail_at(p,path,-63);
-    if(!strncmp(key,"std/",4)) fail_at(p,path,p->hosted?-65:-64);
+    if(!strncmp(key,"alloc/",6) && !p->provider) fail_at(p,path,-63);
+    if(!strncmp(key,"std/",4) && !p->hosted) fail_at(p,path,-64);
     int id=0;
-    for(int k=1;k<=3;k++) if(!strcmp(key,core_names[k])) id=k;
-    if(!id) fail_at(p,path,-62);
+    for(int k=1;k<=5;k++) if(!strcmp(key,core_names[k])) id=k;
+    if(!id) fail_at(p,path,!strncmp(key,"std/",4)?-65:-62);
     if(p->aliases[id].kind) fail_at(p,alias,-51);
     p->aliases[id]=alias;
     p->cursor=i+1;
@@ -982,20 +982,20 @@ static void lower_module(Program *p) {
     if(publish_module()!=0) fail_at(p,p->tok,-56);
 }
 
-static int program(Source src,int sleb,int hosted) {
+static int program(Source src,int sleb,int hosted,int provider) {
     static Program arena;
     Program *p=&arena;
     static unsigned char combined[LIMIT];
     memcpy(combined,src.bytes,src.length);
     p->src=(Source){combined,src.length};
-    p->entry=-1; p->fuel=WORK; p->hosted=hosted;
+    p->entry=-1; p->fuel=WORK; p->hosted=hosted; p->provider=provider;
     if(setjmp(p->escape)) return EXIT_FAILURE;
     advance(p);
     while(word(p,p->tok,"import")) import_unit(p);
     while(word(p,p->tok,"define")) shape_declaration(p);
     while(p->tok.kind!=3) declaration(p);
     if(p->entry<0) fail_at(p,p->tok,-40);
-    for(int i=1;i<=3;i++) if(p->aliases[i].kind) {
+    for(int i=1;i<=5;i++) if(p->aliases[i].kind) {
         p->module=i;
         p->cursor=p->src.length;
         if(core_sizes[i]>LIMIT-p->cursor) fail_at(p,p->aliases[i],-50);
