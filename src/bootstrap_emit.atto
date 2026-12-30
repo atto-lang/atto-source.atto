@@ -92,6 +92,21 @@ fnc ir_close_call(): int {
     return 0;
 }
 
+fnc ir_early_return(int id, int site): int {
+    stdio.print("  ret i64 %v");
+    stdio.println(id);
+    stdio.print("after");
+    stdio.print(site);
+    stdio.println(":");
+    return 0;
+}
+
+fnc ir_close_dead(): int {
+    stdio.println("  unreachable");
+    stdio.println("}");
+    return 0;
+}
+
 fnc ir_return(int id): int {
     stdio.print("  ret i64 %v");
     stdio.println(id);
@@ -366,6 +381,8 @@ pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 27 then return ir_transfer(op, a, b); fi
     if op eq 28 then return ir_transfer(op, a, b); fi
     if op eq 29 then return ir_statement_join(a); fi
+    if op eq 30 then return ir_early_return(a, b); fi
+    if op eq 31 then return ir_close_dead(); fi
     if op < 12 then return -1; fi
     if op < 18 then return ir_compare(op, a, b, c); fi
     return -1;

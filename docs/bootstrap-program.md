@@ -13,7 +13,7 @@ echo "$?"  # 42
 The no-flag mode retains the original scalar profile. In --program mode the
 source must define a public zero-argument main and may define helper functions
 before or after it. Helpers accept int or bool parameters and results. Each body has zero
-or more statements and one final return.
+or more statements and a final return unless every path already returns.
 Expressions support decimal literals, lexical names, calls, groups, unary
 plus and minus, and left-associative +, - and * with multiplication first.
 A direct negative decimal can spell the signed minimum. There are no implicit conversions. Function names must be unique.
@@ -132,4 +132,26 @@ is evaluated before each iteration. Each loop invocation has a separate
 after entry 4096 succeeds. Attempting entry 4097 fails with -50 during
 closed evaluation and traps in native code. The evaluator also enforces
 an overall work limit. The runtime bound is per loop, not a global limit
-on nested work. Early returns and unbraced while bodies are unsupported.
+on nested work. Unbraced while bodies are unsupported.
+
+### Early returns
+
+A return inside a conditional or loop exits the current function immediately.
+The expression must match the declared result type, even in dead code.
+Both arms of a conditional must guarantee return to remove the need for a
+fallback. A loop alone never suffices, even with a literal true predicate.
+
+```atto
+fnc find(int limit): int {
+    let i=0;
+    while i<limit {
+        if i eq 3 {return i;}
+        set i=i+1;
+    }
+    return -1;
+}
+```
+
+The Atto emitter starts a fresh unreachable block after each nested return
+so later statements can still be emitted and checked. When every path
+returns, the final join ends in LLVM unreachable.

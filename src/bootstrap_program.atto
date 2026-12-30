@@ -125,3 +125,12 @@ pub fnc seed_loop_admit(int predicate, int count): int {
     if count > seed_loop_limit() - 1 then return -50; fi
     return 1;
 }
+
+// A sequence stays total once a statement guarantees return. An absent
+// else arm falls through. A pretest loop cannot establish totality.
+pub fnc seed_return_flow(int prior, int yes, int no): int {
+    if prior eq 1 then return 1; fi
+    if yes neq 1 then return 0; fi
+    if no neq 1 then return 0; fi
+    return 1;
+}

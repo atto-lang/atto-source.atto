@@ -7,6 +7,7 @@
 extern int64_t seed_binding_mode(int64_t,int64_t);
 extern int64_t seed_binary_type(int64_t,int64_t,int64_t);
 extern int64_t seed_arm_type(int64_t,int64_t,int64_t);
+extern int64_t seed_return_flow(int64_t,int64_t,int64_t);
 extern int64_t seed_loop_limit(void);
 extern int64_t seed_loop_admit(int64_t,int64_t);
 extern int publish_module(void);
@@ -16,7 +17,7 @@ extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
 
 enum { FUNCTIONS=64, SLOTS=64, ARGS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
-typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN } Op;
+typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END } Op;
 typedef enum { INFER, I64, BOOL } Type;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
        IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K, BREAK_K, CONTINUE_K, DO_K };
@@ -201,9 +202,9 @@ static void local_statement(Program *p, Function *f) {
 
 // Statements are interleaved with postorder expression trees. Jump targets
 // are patched once, after parsing each block. A loop index is lexical.
-static void statements(Program *p,Function *f,int depth,int loop) {
+static int statements(Program *p,Function *f,int depth,int loop) {
     if(depth>BLOCKS) fail_at(p,p->tok,-50);
-    int first=f->count;
+    int first=f->count, returns=0;
     for(;;) {
         Token t=p->tok;
         if(t.kind==WHILE_K) {
@@ -223,19 +224,26 @@ static void statements(Program *p,Function *f,int depth,int loop) {
             int br=node(p,(Expr){.op=STMT_IF,.at=t,.left=cond});
             int braces=p->tok.kind=='{';
             take(p,braces?'{':DO_K);
-            statements(p,f,depth+1,loop);
+            int yes=statements(p,f,depth+1,loop), no=0;
             if(braces) take(p,'}');
             int mid=node(p,(Expr){.op=STMT_ELSE,.at=t,.slot=br});
             p->nodes[br].right=mid;
             if(p->tok.kind==ELSE_K) {
                 advance(p);
                 if(braces) take(p,'{');
-                statements(p,f,depth+1,loop);
+                no=statements(p,f,depth+1,loop);
                 if(braces) take(p,'}');
             }
             if(!braces) take(p,FI_K);
             int end=node(p,(Expr){.op=END_IF,.at=t,.slot=br});
             p->nodes[mid].right=end;
+            returns=(int)seed_return_flow(returns,yes,no);
+        } else if(depth && t.kind==132) {
+            advance(p);
+            int value=expression(p,f,1,0);
+            take(p,';');
+            node(p,(Expr){.op=EARLY,.at=t,.left=value});
+            returns=1;
         } else if(t.kind==BREAK_K || t.kind==CONTINUE_K) {
             if(loop<0) fail_at(p,t,-59);
             advance(p);
@@ -247,6 +255,7 @@ static void statements(Program *p,Function *f,int depth,int loop) {
         } else break;
     }
     if(depth) for(int i=first;i<f->count;i++) f->hidden[i]=1;
+    return returns;
 }
 
 static void declaration(Program *p) {
@@ -275,7 +284,12 @@ static void declaration(Program *p) {
     if(f->name.kind==130 && f->returns!=I64) fail_at(p,f->name,-58);
     take(p,'{');
     f->first=p->used;
-    statements(p,f,0,-1);
+    // Loops never prove a function total. A conditional needs both arms.
+    if(statements(p,f,0,-1) && p->tok.kind=='}') {
+        f->result=node(p,(Expr){.op=DEAD_END,.at=p->tok,.type=f->returns});
+        advance(p);
+        return;
+    }
     take(p,132);
     f->result=expression(p,f,1,0);
     take(p,';'); take(p,'}');
@@ -316,6 +330,10 @@ static void check_types(Program *p) {
                 case LOOP_TEST: case STMT_IF:
                     if(n[e->left].type!=BOOL) fail_at(p,e->at,-58);
                     break;
+                case EARLY:
+                    if(n[e->left].type!=f->returns) fail_at(p,e->at,-58);
+                    break;
+                case DEAD_END: break;
                 case WRITE:
                     if(n[e->left].type!=f->types[e->slot]) fail_at(p,e->at,-58);
                     break;
@@ -389,6 +407,7 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
     int64_t slots[SLOTS];
     for(int i=0;i<f->arity;i++) slots[i]=args[i];
     int counts[BLOCKS]={0};
+    int result=f->result;
     for(int pc=f->first;pc<f->result;pc++) {
         const Expr *e=&p->nodes[pc];
         if(--p->fuel<0) fail_at(p,e->at,-50);
@@ -396,6 +415,7 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
         case INIT: case WRITE:
             slots[e->slot]=evaluate(p,e->left,slots,depth);
             break;
+        case EARLY: result=e->left; goto finish;
         case LOOP_HEAD: counts[e->slot]=0; break;
         case LOOP_TEST: {
             const Expr *head=&p->nodes[e->slot];
@@ -414,7 +434,9 @@ static int64_t invoke(Program *p,int id,int64_t *args,int depth) {
         default: break; // Expressions run only through their statement roots.
         }
     }
-    int64_t v=evaluate(p,f->result,slots,depth);
+finish:
+    if(p->nodes[result].op==DEAD_END) fail_at(p,f->name,-40);
+    int64_t v=evaluate(p,result,slots,depth);
     f->visiting=0;
     return v;
 }
@@ -423,7 +445,7 @@ enum EmitEvent {
     PRELUDE, BEGIN_FN, ARGUMENT, BODY, CONSTANT, PLUS, MINUS, TIMES,
     BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY, CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE,
     CMP_GE, IF_START, IF_ELSE, IF_JOIN, LOOP_BEGIN, LOOP_CHECK, LOOP_END, CELL, READ_CELL, WRITE_CELL,
-    EXIT_LOOP, REPEAT_LOOP, STMT_JOIN
+    EXIT_LOOP, REPEAT_LOOP, STMT_JOIN, RETURN_EARLY, CLOSE_DEAD
 };
 
 static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
@@ -459,6 +481,8 @@ static void lower_module(Program *p) {
             case LOOP_HEAD: emit(p,LOOP_BEGIN,dst,0,0); break;
             case LOOP_TEST: emit(p,LOOP_CHECK,ARGS+e->slot,ref[e->left],seed_loop_limit()); break;
             case LOOP_RESULT: emit(p,LOOP_END,ARGS+e->slot,0,0); break;
+            case EARLY: emit(p,RETURN_EARLY,ref[e->left],dst,0); break;
+            case DEAD_END: break;
             case STOP: case AGAIN:
                 emit(p,e->op==STOP?EXIT_LOOP:REPEAT_LOOP,ARGS+e->slot,dst,0);
                 break;
@@ -487,7 +511,7 @@ static void lower_module(Program *p) {
                 break;
             }
         }
-        emit(p,RETURN_VALUE,ref[f->result],0,0);
+        emit(p,p->nodes[f->result].op==DEAD_END?CLOSE_DEAD:RETURN_VALUE,ref[f->result],0,0);
     }
     emit(p,ENTRY,p->entry,0,0);
     if(publish_module()!=0) fail_at(p,p->tok,-56);

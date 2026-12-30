@@ -62,6 +62,13 @@ const unit = expr => 'pub fnc main(): int { return '+expr+'; }';
 const fn = 'fnc sub(int x,int y): int { return x-y; }';
 const locals=body=>'pub fnc main(): int { '+body+' }';
 const good = [
+    [locals('if false {return 1;} else {return 42;}'),42n],
+    [locals('if true do ifnot false {return 42;} else {return 1;} else return 0; fi'),42n],
+    [locals('while true {while true {return 42;}} return 9223372036854775807+1;'),42n],
+    [locals('let x=0; while true {set x=x+1; if x eq 4096 {return x;} continue;} return 0;'),4096n],
+    [locals('if false {return 9223372036854775807+1;} return 7;'),7n],
+    [unit('pick(4)+pick(5)')+'fnc pick(int x): int {if x>0 {return x; let y=9223372036854775807+1;} return 0;}',9n],
+    [unit('if ok(0) then 42 else 0 fi')+'fnc ok(int x): bool {unless x eq 0 do return false; else return true; fi}',42n],
     [locals('let x=0; let y=0; while x<6 {set x=x+1; set y=y+x;} return y;'),21n],
     [locals('let x=0; while x<5 {set x=x+1; set x=x+1;} return x;'),6n],
     [locals('let i=0; let s=0; while i<3 {let j=0; while j<4 {set j=j+1; if j eq 2 do continue; fi if j eq 4 {break;} set s=s+j;} set i=i+1;} return s;'),12n],
@@ -224,6 +231,32 @@ int main(int argc, char **argv) {
         assert.equal(spawnSync(exe,['4097','0'],{timeout:5000}).signal,'SIGILL');
     }
     console.log('Nested transfer probe passed at -O0 and -O2');
+    const early=driverRun('--program',`fnc search(int a,int b): int {
+        let i=0;
+        while i<a {
+            set i=i+1;
+            let j=0;
+            while j<b {
+                set j=j+1;
+                if j eq i {return i*100+j; }
+            }
+        }
+        if a<0 {return b;} else {return 0;}
+    }`+unit('search(0,0)'));
+    assert.equal(early.status,0,early.stderr.toString());
+    writeFileSync(file,early.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
+        '\ndefine i64 @probe('+wrapper);
+    for(const level of ['-O0','-O2']) {
+        const build=spawnSync(clang,[level,file,caller,'-o',exe],{timeout:15000});
+        assert.equal(build.status,0,build.stderr.toString());
+        for(const [a,b,want] of [[-1,77,77],[0,7,0],[3,0,0],[4097,4097,101]]) {
+            const r=spawnSync(exe,[String(a),String(b)],{timeout:5000});
+            assert.equal(r.status,0);
+            assert.equal(r.stdout.toString(),String(want));
+        }
+    }
+    console.log('Early return probe passed at -O0 and -O2');
+
 
 }
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
@@ -264,6 +297,12 @@ try {
     }
 } finally {rmSync(work,{recursive:true,force:true});}
 const bad=[
+    [locals('if false {return true;} return 0;'),-58],
+    [locals('if true {return 1; return false;} return 0;'),-58],
+    [unit('1')+'fnc unused():bool {while false {return 1;} return false;}',-58],
+    [locals('if true {return 1;}'),-40],
+    [locals('while true {return 1;}'),-40],
+    [locals('if true {return 9223372036854775807+1;} return 0;'),-52],
     [locals('break; return 1;'),-59],[locals('if true do continue; fi return 0;'),-59],
     [locals('while true {continue;} return 0;'),-50],
     [locals('while false {let x=1;} return x;'),-53],
