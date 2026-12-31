@@ -249,6 +249,24 @@ pub fnc main(): int {
     [unit('3037000499*3037000499'),3037000499n**2n],
     [unit('9223372036854775807-9223372036854775807'),0n]
 ];
+// File-local modules: one flat dotted name, two body forms.
+const one=' pub fnc one(): int { return 41; } ';
+const modules=[];
+for(const name of ['foo','foo.bar.baz','a.b.c.d.e.f.g.h']) for(const head of ['define ','define pub '])
+    for(const text of [head+'module '+name+' as'+one+'end ',head+'module '+name+' {'+one+'} '])
+        modules.push([text+unit(name+'.one()+1'),42n],[unit(name+'.one()+1')+text,42n]);
+modules.push(
+    ['define module foo {pub fnc bar():int {return 1;} pub fnc f():int {return 10;}} define module foo.bar as pub fnc f():int {return 100;} end '+
+        'define module foo.bar.baz {pub fnc f():int {return 1000;}}'+unit('foo.bar()+foo.f()+foo.bar.f()+foo.bar.baz.f()'),1111n],
+    ['define module foo.bar {fnc twice(int n):int {return n*2;} pub fnc run(int n):int {return twice(n)+foo.bar.one();} pub fnc one():int {return 2;}}'+unit('foo.bar.run(20)'),42n],
+    ['fnc f():int {return 1;} define module a.b {pub fnc f():int {return 10;}} define module a.c {pub fnc f():int {return g();}} fnc g():int {return 100;}'+unit('f()+a.b.f()+a.c.f()'),111n],
+    ['define module foo // x\n.bar {pub fnc one():int {return 42;}}'+unit('foo. // y\nbar.one()'),42n],
+    ['define module foo.bar {pub fnc one():int {return 40;}} fnc other(int foo):int {return foo;}'+unit('foo.bar.one()+other(2)'),42n],
+    [point+'define module foo.bar {pub fnc one():int {val Point p=Point{x:40,y:2}; return p.x+p.y;}}'+unit('foo.bar.one()'),42n],
+    [sizes+'define module sizes.mine {pub fnc top(int n):int {return sizes.clamp_int(n,0,42);}}'+unit('sizes.mine.top(99)'),42n],
+    ['define module foo {pub fnc all(bool a):int {return if And(a,true) then Integer.rem(85,43) else 0 fi;}}'+unit('foo.all(true)'),42n]
+);
+good.push(...modules);
 for (let n=6n;n<=62n;n+=7n) {
     const k=1n<<n;
     for (const v of [k-1n,k,-k,-k-1n]) good.push([unit(String(v)),v]);
@@ -694,5 +712,39 @@ for(const [input,want] of bad) for(const mode of ['--program','--sleb']) {
     const d=JSON.parse(p.stderr);
     assert.equal(d.code,want,input.slice(0,90));
     assert(d.start>=0 && d.start<=d.end && d.end<=input.length);
+}
+// Each rejected module program names its code and the text where the error starts.
+const foobar='define module foo.bar {fnc hidden():int {return 1;} pub fnc one():int {return 1;}}';
+for(const [input,want,marker] of [
+    [foobar+unit('foo.bar.hidden()'),-53,'hidden()'],
+    [foobar+unit('foo.bar.missing()'),-53,'missing()'],
+    [foobar+unit('foo.one()'),-53,'one()'],
+    [foobar+unit('bar.one()'),-53,'one()'],
+    [foobar+unit('one()'),-53,'one()'],
+    [foobar+unit('foo.bar.one(1)'),-54,'one(1)'],
+    [foobar+unit('1')+'fnc other(int foo):int {return foo.bar.one()+foo;}',-67,'foo.bar.one()'],
+    [foobar+locals('let x=foo.bar.one(); let foo=1; return x+foo;'),-67,'foo.bar.one()'],
+    [locals('let foo=1; return foo.bar.one();'),-53,'one()'],
+    [foobar+'define module foo.bar {}'+unit('1'),-51,'foo.bar {}'],
+    ['define module foo {pub fnc a():int {return 1;} fnc a():int {return 2;}}'+unit('1'),-51,'a():int {return 2'],
+    ['define module Integer {}'+unit('1'),-51,'Integer'],
+    [sizes+'define module sizes {}'+unit('1'),-51,'sizes {}'],
+    ['define module a.b.c.d.e.f.g.h.i {}'+unit('1'),-50,'a.b.c'],
+    ['define module foo.end {}'+unit('1'),-40,'end {'],
+    ['define module foo. {}'+unit('1'),-40,'{}'],
+    ['define module foo {pub fnc a():int {return 1;} end '+unit('1'),-40,'end '],
+    ['define module foo as pub fnc a():int {return 1;} } '+unit('1'),-40,'} pub fnc main'],
+    ['define module foo {pub fnc main():int {return 1;}}',-40,'main'],
+    ['define module foo {define module bar {}}'+unit('1'),-40,'define module bar'],
+    [unit('1')+'define struct Point as int x; end ',-40,'define struct'],
+    ['define pub struct Point as int x; end '+unit('1'),-40,'struct'],
+    [Array.from({length:65},(_,i)=>'define module m.x'+'abcdefghi'[i>>3]+'abcdefgh'[i&7]+' {}').join(' ')+unit('1'),-50,'m.xia']
+]) {
+    const p=driverRun('--program',input);
+    assert.equal(p.status,1,input.slice(0,120));
+    assert.equal(p.stdout.length,0);
+    const d=JSON.parse(p.stderr);
+    assert.equal(d.code,want,input.slice(0,120));
+    assert.equal(d.start,input.lastIndexOf(marker),input.slice(0,120));
 }
 console.log({programs:good.length,denials:bad.length*2,nativeLink:!!clang});

@@ -42,6 +42,7 @@ Input rejection produces a JSON byte span on stderr and no stdout.
 | -54 | Invalid argument count |
 | -55 | Call depth exceeded |
 | -60 | Zero divisor in division or remainder |
+| -67 | A module path starts with the name of a local or parameter |
 
 Limits per input are 65536 bytes, 8192 expression and statement nodes, 64 functions,
 8 arguments, 64 binding slots per function including parameters, an expression depth limit
@@ -255,6 +256,42 @@ permits no reads. Access through data.length and data[i] returns int.
 Loads check the index before address computation and zero-extend the byte.
 Out-of-bounds accesses produce -61 in closed evaluation and trap in
 generated code. Byte views cannot be returned, stored or mutated.
+
+### File-local modules
+
+A module groups functions under one name. The name may contain dots, and the
+body may use braces or as and end:
+
+```atto
+define module text.width as
+    fnc twice(int n): int { return n * 2; }
+    pub fnc wide(int n): int { return twice(n); }
+end
+
+define module text {
+    pub fnc narrow(int n): int { return n; }
+}
+
+pub fnc main(): int {
+    return text.width.wide(20) + text.narrow(2);
+}
+```
+
+This returns 42. The rules come from sections 2 and 4 of
+language/import-selectors-v1.md in atto-spec. A dotted name is one flat name,
+so text does not have to exist for text.width to be valid. The closing
+delimiter must match the opening one. A module may appear before or after the
+functions that call it. A member without pub is visible only inside its
+module. A bare call inside a module finds a sibling first and then a function
+of the file. A module here contains only functions. Structs stay at file level
+and before every function. Importing a module from another file remains
+unavailable because the driver reads one stream.
+
+A function that calls foo.bar.f() must not also have a parameter or local
+named foo (-67). Functions that do not use the path may use that name. A name
+has at most 8 components and a source at most 64 modules (-50). Repeated
+module names, the name Integer and the name of an import alias are duplicates
+(-51). An unknown module, an unknown member and a private member are all -53.
 
 ### Compiler-owned libraries in Stage 0
 

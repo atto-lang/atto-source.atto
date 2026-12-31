@@ -18,7 +18,7 @@ extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
 
 enum { FUNCTIONS=64, BINDINGS=64, MAX_ARRAY=64, EXTRA_CELLS=384,
-       SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
+       SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, CORE=5, MODULES=64, PARTS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
 typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE, BYTE_LITERAL, BYTE_LENGTH, BYTE_READ, BYTE_REF } Op;
 typedef enum { INFER, I64, BOOL, BYTES } Type;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
@@ -43,8 +43,15 @@ typedef struct {
     Type types[BINDINGS];
     int count;
 } Shape;
+// A file-local module. Its dotted name is flat: no prefix has to exist.
 typedef struct {
-    Token aliases[6];
+    Token parts[PARTS];
+    int count;
+} Module;
+typedef struct {
+    Token aliases[CORE+1];
+    Module modules[MODULES];
+    int modules_used;
     int module, hosted, provider;
     Source views[ARGS];
     unsigned char data[LIMIT];
@@ -108,8 +115,8 @@ static Token take(Program *p,int k) {
 
 // Select only compiler-owned, hash-checked sources. Never fall back to disk.
 static int module_alias(Program *p,Token name) {
-    if(p->module) return 0;
-    for(int i=1;i<=5;i++)
+    if(p->module && p->module<=CORE) return 0;
+    for(int i=1;i<=CORE;i++)
         if(p->aliases[i].kind && same(p,name,p->aliases[i])) return i;
     return 0;
 }
@@ -139,13 +146,55 @@ static void import_unit(Program *p) {
     if(!strncmp(key,"alloc/",6) && !p->provider) fail_at(p,path,-63);
     if(!strncmp(key,"std/",4) && !p->hosted) fail_at(p,path,-64);
     int id=0;
-    for(int k=1;k<=5;k++) if(!strcmp(key,core_names[k])) id=k;
+    for(int k=1;k<=CORE;k++) if(!strcmp(key,core_names[k])) id=k;
     if(!id) fail_at(p,path,!strncmp(key,"std/",4)?-65:-62);
     if(p->aliases[id].kind) fail_at(p,alias,-51);
     p->aliases[id]=alias;
     p->cursor=i+1;
     advance(p);
     take(p,';');
+}
+
+// `foo.bar.f(` is a call through a module path. Consume the dotted names and
+// return the last one, which is the member. Any other text stays unread.
+static Token path_member(Program *p,int *dots) {
+    size_t cursor=p->cursor;
+    Token dot=p->tok, member={0};
+    while(p->tok.kind=='.') {
+        ++*dots;
+        advance(p);
+        member=p->tok;
+        if(member.kind!=1) break;
+        advance(p);
+    }
+    if(member.kind==1 && p->tok.kind=='(') return member;
+    p->cursor=cursor;
+    p->tok=dot;
+    return (Token){0};
+}
+// Find the module named by the path that starts at one offset and ends before
+// its member. Module ids follow the core units. Zero means no such module.
+static int find_module(Program *p,size_t at,Token member) {
+    Token parts[PARTS];
+    int count=0;
+    size_t cursor=p->cursor;
+    Token saved=p->tok;
+    p->cursor=at;
+    advance(p);
+    while(p->tok.start!=member.start && count<PARTS) {
+        parts[count++]=take(p,1);
+        take(p,'.');
+    }
+    int whole=p->tok.start==member.start;
+    p->cursor=cursor;
+    p->tok=saved;
+    for(int m=0;whole && m<p->modules_used;m++) {
+        int k=0;
+        if(p->modules[m].count!=count) continue;
+        while(k<count && same(p,parts[k],p->modules[m].parts[k])) k++;
+        if(k==count) return CORE+1+m;
+    }
+    return 0;
 }
 
 static void assignment(Program *p,int update) {
@@ -305,13 +354,30 @@ static int expression(Program *p,Function *f,int min,int depth) {
         advance(p);
         int slot=lookup(p,f,t);
         int module=p->module;
-        if(slot<0 && p->tok.kind=='.' && module_alias(p,t)) {
+        int64_t path=0;
+        if(p->tok.kind=='.') {
+            Token dot=p->tok;
+            size_t cursor=p->cursor;
+            int dots=0;
+            Token member=path_member(p,&dots);
+            // One dot after an import alias or Integer keeps its own rules.
+            // The rest waits until all modules are known.
+            if(member.kind && !(slot<0 && dots==1 && (module_alias(p,t) || word(p,t,"Integer")))) {
+                path=-(int64_t)t.start-1;
+                t=member;
+            } else {
+                p->cursor=cursor;
+                p->tok=dot;
+            }
+        }
+        if(path) module=0;
+        else if(slot<0 && p->tok.kind=='.' && module_alias(p,t)) {
             module=module_alias(p,t);
             advance(p);
             t=take(p,1);
             if(p->tok.kind!='(') fail_at(p,t,-53);
         }
-        if(!module && p->tok.kind=='(' && reduction(p,t)) {
+        if(!path && (!module || module>CORE) && p->tok.kind=='(' && reduction(p,t)) {
             if(slot>=0) fail_at(p,t,-53);
             lhs=reduce_call(p,f,t,reduction(p,t),depth+1);
         } else if(p->tok.kind=='.' && slot>=0 && f->types[slot]==BYTES) {
@@ -339,9 +405,9 @@ static int expression(Program *p,Function *f,int min,int depth) {
             take(p,')');
             lhs=node(p,(Expr){.op=REMAINDER,.at=member,.left=a,.right=b});
         } else if(p->tok.kind=='(') {
-            if(slot>=0) fail_at(p,t,-53);
+            if(slot>=0 && !path) fail_at(p,t,-53);
             advance(p);
-            Expr call={.op=CALL,.at=t,.value=module};
+            Expr call={.op=CALL,.at=t,.value=path?path:module};
             if(p->tok.kind!=')') for(;;) {
                 if(call.argc==ARGS) fail_at(p,p->tok,-50);
                 int arg=p->tok.kind=='['?byte_literal(p):expression(p,f,1,depth+1);
@@ -387,7 +453,6 @@ static Type scalar_type(Program *p) {
 }
 
 static void shape_declaration(Program *p) {
-    advance(p);
     if(!word(p,p->tok,"struct")) fail_at(p,p->tok,-40);
     advance(p);
     Token tag=take(p,1);
@@ -650,18 +715,67 @@ static void declaration(Program *p) {
     take(p,';'); take(p,'}');
 }
 
-// Resolve every call, including those inside unused functions.
+static int member(Program *p,int module,Token name) {
+    for(int j=0;j<p->nf;j++) if(p->fn[j].module==module && same(p,name,p->fn[j].name)) return j;
+    return -1;
+}
+// Resolve every call, including those inside unused functions. A negative
+// value is the source offset of a module path.
 static void resolve_calls(Program *p) {
-    for(int i=0;i<p->used;i++) {
-        Expr *e=&p->nodes[i];
-        if(e->op!=CALL) continue;
-        int j=0;
-        while(j<p->nf && (p->fn[j].module!=e->value || !same(p,e->at,p->fn[j].name))) j++;
-        if(j<p->nf && e->value && !p->fn[j].exported) fail_at(p,e->at,-53);
-        if(j==p->nf) fail_at(p,e->at,-53);
-        if(e->argc!=p->fn[j].arity) fail_at(p,e->at,-54);
-        e->slot=j;
+    for(int id=0;id<p->nf;id++) {
+        Function *f=&p->fn[id];
+        int end=id+1<p->nf ? p->fn[id+1].first : p->used;
+        for(int i=f->first;i<end;i++) {
+            Expr *e=&p->nodes[i];
+            if(e->op!=CALL) continue;
+            int module=(int)e->value;
+            if(e->value<0) {
+                size_t at=(size_t)(-e->value-1), cursor=at;
+                module=find_module(p,at,e->at);
+                if(!module) fail_at(p,e->at,-53);
+                Token head=next_token(p->src,&cursor,1);
+                for(int k=0;k<f->count;k++) if(same(p,head,f->names[k])) fail_at(p,head,-67);
+            }
+            int j=member(p,module,e->at);
+            // A module member sees its siblings first, then the file.
+            if(j<0 && module>CORE && e->value>=0) j=member(p,0,e->at);
+            if(j<0) fail_at(p,e->at,-53);
+            int target=p->fn[j].module;
+            if(target && !p->fn[j].exported && (target<=CORE || target!=f->module)) fail_at(p,e->at,-53);
+            if(e->argc!=p->fn[j].arity) fail_at(p,e->at,-54);
+            e->slot=j;
+        }
     }
+}
+// define [pub] module foo.bar as ... end, or the same with braces.
+static void module_declaration(Program *p) {
+    if(p->tok.kind==128) advance(p);
+    if(!word(p,p->tok,"module")) fail_at(p,p->tok,-40);
+    advance(p);
+    if(p->modules_used==MODULES) fail_at(p,p->tok,-50);
+    Module *m=&p->modules[p->modules_used];
+    Token name=p->tok;
+    for(;;) {
+        if(m->count==PARTS) fail_at(p,name,-50);
+        static const char *const words[]={"end","module","define","struct","import","from"};
+        for(size_t i=0;i<sizeof words/sizeof *words;i++) if(word(p,p->tok,words[i])) fail_at(p,p->tok,-40);
+        m->parts[m->count++]=take(p,1);
+        if(p->tok.kind!='.') break;
+        advance(p);
+    }
+    if(m->count==1 && (word(p,name,"Integer") || module_alias(p,name))) fail_at(p,name,-51);
+    for(int i=0;i<p->modules_used;i++) {
+        int k=0;
+        while(k<m->count && k<p->modules[i].count && same(p,m->parts[k],p->modules[i].parts[k])) k++;
+        if(k==m->count && k==p->modules[i].count) fail_at(p,name,-51);
+    }
+    int braced=p->tok.kind=='{';
+    if(braced) advance(p);
+    else take(p,AS);
+    p->module=CORE+1+p->modules_used++;
+    while(braced ? p->tok.kind!='}' : !word(p,p->tok,"end")) declaration(p);
+    p->module=0;
+    advance(p);
 }
 // Independent of evaluation: visit every expression, including both
 // conditional arms and unused functions. All signatures are now resolved.
@@ -992,10 +1106,16 @@ static int program(Source src,int sleb,int hosted,int provider) {
     if(setjmp(p->escape)) return EXIT_FAILURE;
     advance(p);
     while(word(p,p->tok,"import")) import_unit(p);
-    while(word(p,p->tok,"define")) shape_declaration(p);
-    while(p->tok.kind!=3) declaration(p);
+    while(p->tok.kind!=3) {
+        Token first=p->tok;
+        if(!word(p,first,"define")) { declaration(p); continue; }
+        advance(p);
+        if(p->tok.kind==128 || word(p,p->tok,"module")) module_declaration(p);
+        else if(p->nf) fail_at(p,first,-40);
+        else shape_declaration(p);
+    }
     if(p->entry<0) fail_at(p,p->tok,-40);
-    for(int i=1;i<=5;i++) if(p->aliases[i].kind) {
+    for(int i=1;i<=CORE;i++) if(p->aliases[i].kind) {
         p->module=i;
         p->cursor=p->src.length;
         if(core_sizes[i]>LIMIT-p->cursor) fail_at(p,p->aliases[i],-50);
