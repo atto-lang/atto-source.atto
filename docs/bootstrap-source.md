@@ -1,11 +1,12 @@
 # External input for the Stage 0 compiler
 
 Build the driver once in the repository root. Use the SHA256 of an independently
-qualified oreslang-llvmc executable and Clang 15. Pass CLANG to override the linker.
+qualified oreslang-llvmc executable and Clang 18. Pass CLANG to override the linker. CLANG and OPT
+must be at least as new as the LLVM version that oreslang-llvmc was built with.
 
 ```sh
 bash bootstrap/build.sh "$LLVM_COMPILER" "$COMPILER_SHA256" /tmp/atto-driver
-node tests/source_driver.mjs /tmp/atto-driver clang-15
+node tests/source_driver.mjs /tmp/atto-driver clang-18
 ```
 
 The driver reads one source from standard input and writes LLVM IR to standard
@@ -14,7 +15,7 @@ link only when the driver succeeds.
 
 ```sh
 /tmp/atto-driver < tests/fixtures/return42.atto > /tmp/answer.ll &&
-    clang-15 -x ir /tmp/answer.ll -o /tmp/answer &&
+    clang-18 -x ir /tmp/answer.ll -o /tmp/answer &&
     /tmp/answer
 echo "$?"  # 42
 ```
