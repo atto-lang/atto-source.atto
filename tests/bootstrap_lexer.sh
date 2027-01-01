@@ -14,7 +14,7 @@ sed -E 's@//.*@@; s/^pub //; s/^fnc ([a-z_]+)\((.*)\): int/int64_t \1(\2)/; s/\b
 {
   sed '/^\/\/ Compiler-internal proof decision/,$d' src/scalar_codegen.atto
   cat src/bootstrap_precedence.atto src/bootstrap_unit.atto src/bootstrap_program.atto
-} | sed -E 's@//.*@@; s/^pub //; s/^fnc ([a-z_0-9]+)\((.*)\): int/int64_t \1(\2)/; s/\bint\b/int64_t/g; s/val ([a-z_]+): int64_t/const int64_t \1/g; s/if (.*) then/if (\1) {/; s/ eq / == /g; s/ neq / != /g; s/\bfi\b/}/g; s/Integer\.rem\(([^,]+), ([0-9]+)\)/((\1) % \2)/g' > "$tmp/precedence.h"
+} | sed -E 's@//.*@@; s/^pub //; s/^fnc ([a-z_0-9]+)\((.*)\): int/int64_t \1(\2)/; s/\bint\b/int64_t/g; s/val ([a-z_]+): int64_t/const int64_t \1/g; s/if (.*) then/if (\1) {/; s/ eq / == /g; s/ neq / != /g; s/ ashr / >> /g; s/\bfi\b/}/g; s/Integer\.rem\(([^,]+), ([0-9]+)\)/((\1) % \2)/g' > "$tmp/precedence.h"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$tmp" tests/bootstrap_precedence.c -o "$tmp/precedence"
 "$tmp/precedence"
 
