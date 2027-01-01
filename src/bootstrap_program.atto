@@ -30,7 +30,7 @@ pub fnc seed_sleb_group(int value): int {
 }
 
 pub fnc seed_sleb_tail(int value): int {
-    return value >> 7;
+    return value ashr 7;
 }
 
 fnc program_delimiter(int b): int {

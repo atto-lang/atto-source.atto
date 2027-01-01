@@ -13,8 +13,8 @@ fnc prec_pack(int total, int factor, int digits): int {
 
 fnc prec_valid(int state): int {
     if state > 35184372088831 then return -20; fi
-    if (state >> 30) eq 0 then return -20; fi
-    if (Integer.rem(state >> 15, 32768)) eq 0 then return -20; fi
+    if (state ashr 30) eq 0 then return -20; fi
+    if (Integer.rem(state ashr 15, 32768)) eq 0 then return -20; fi
     if (Integer.rem(state, 32768)) eq 16384 then return -20; fi
     if (Integer.rem(state, 16384)) > 10000 then return -20; fi
     return 0;
@@ -47,7 +47,7 @@ fnc prec_step(int state, int token, int b): int {
         return state + 16384;
     fi
     if token eq 2 then return prec_digit(state, digits, b); fi
-    return prec_operator((state >> 30) - 16384, (Integer.rem(state >> 15, 32768)) - 16384, Integer.rem(digits, 16384), b);
+    return prec_operator((state ashr 30) - 16384, (Integer.rem(state ashr 15, 32768)) - 16384, Integer.rem(digits, 16384), b);
 }
 
 pub fnc seed_prec_feed(int state, int cursor, int b): int {
@@ -68,8 +68,8 @@ pub fnc seed_prec_finish(int state): int {
     if prec_valid(state) neq 0 then return -20; fi
     val digits: int = Integer.rem(state, 16384);
     if digits eq 0 then return -24; fi
-    val total: int = (state >> 30) - 16384;
-    val factor: int = (Integer.rem(state >> 15, 32768)) - 16384;
+    val total: int = (state ashr 30) - 16384;
+    val factor: int = (Integer.rem(state ashr 15, 32768)) - 16384;
     val term: int = factor * (digits - 1);
     if term < -16383 then return -32; fi
     if term > 16383 then return -32; fi
