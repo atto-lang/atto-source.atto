@@ -747,6 +747,18 @@ static void resolve_calls(Program *p) {
         }
     }
 }
+// The keyword table of atto-spec chapter 16. None of them names a module.
+static const char *const module_keywords[]={
+    "abstract","actor","arr","as","async","await","block","break","catch","cb","class","conforms",
+    "const","continue","contract","cpu","def","default","defer","define","do","done","elif","else",
+    "elseif","end","eq","extends","false","fi","finally","fnc","for","from","generator","gpu","if",
+    "ifnot","impl","implements","import","interface","is","isoactor","let","loop","match",
+    "matches","module","mut","namespace","nb","neq","new","nlex","null","obj","of","over","panic",
+    "private","pub","quantum","raise","readch","recover","return","routine","rt","select","self",
+    "shared","spawn","static","struct","super","suspends","switch","then","throw","trait","trap",
+    "true","try","type","typeof","types","unless","untrusted","val","void","while","writech",
+    "yield"
+};
 // define [pub] module foo.bar as ... end, or the same with braces.
 static void module_declaration(Program *p) {
     if(p->tok.kind==128) advance(p);
@@ -757,8 +769,8 @@ static void module_declaration(Program *p) {
     Token name=p->tok;
     for(;;) {
         if(m->count==PARTS) fail_at(p,name,-50);
-        static const char *const words[]={"end","module","define","struct","import","from"};
-        for(size_t i=0;i<sizeof words/sizeof *words;i++) if(word(p,p->tok,words[i])) fail_at(p,p->tok,-40);
+        for(size_t i=0;i<sizeof module_keywords/sizeof *module_keywords;i++)
+            if(word(p,p->tok,module_keywords[i])) fail_at(p,p->tok,-40);
         m->parts[m->count++]=take(p,1);
         if(p->tok.kind!='.') break;
         advance(p);

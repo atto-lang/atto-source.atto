@@ -1,11 +1,11 @@
 # Closed integer programs in the Stage 0 driver
 
 Build the [source driver](bootstrap-source.md) once, then run the external
-two-function fixture on a Linux host with Clang 15.
+two-function fixture on a Linux host with Clang 18.
 
 ```sh
 /tmp/atto-driver --program < tests/fixtures/calculate.atto > /tmp/calculate.ll &&
-    clang-15 -x ir /tmp/calculate.ll -o /tmp/calculate &&
+    clang-18 -x ir /tmp/calculate.ll -o /tmp/calculate &&
     /tmp/calculate
 echo "$?"  # 42
 ```
@@ -54,7 +54,7 @@ integer arena, scopes, checked evaluator and buffers. This
 does not qualify a self-hosted frontend or general LLVM code generator.
 
 The --program LLVM emitter is authored in src/bootstrap_emit.atto.
-The pinned frontend requires a synchronous main for stdio. LLVM opt-15
+The pinned frontend requires a synchronous main for stdio. LLVM opt-18
 internalizes other definitions and removes the unused root before linking.
 Set OPT to the matching LLVM opt binary if necessary. The single-use C
 output adapter implements only literal, integer formatting and immediate
@@ -289,7 +289,8 @@ unavailable because the driver reads one stream.
 
 A function that calls foo.bar.f() must not also have a parameter or local
 named foo (-67). Functions that do not use the path may use that name. A name
-has at most 8 components and a source at most 64 modules (-50). Repeated
+has at most 8 components and a source at most 64 modules (-50). No part
+of a name may be a reserved word (-40). Repeated
 module names, the name Integer and the name of an import alias are duplicates
 (-51). An unknown module, an unknown member and a private member are all -53.
 

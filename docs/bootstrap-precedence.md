@@ -31,7 +31,7 @@ into range. The final one-byte signed LEB128 payload must fit -64 through 63.
 
 The original single-digit seed API stays separate. Run
 `bash tests/bootstrap_lexer.sh` for the host projection. For native execution,
-run `node tests/bootstrap_lexer_native.mjs /path/to/oreslang-llvmc clang-15 SHA256`
+run `node tests/bootstrap_lexer_native.mjs /path/to/oreslang-llvmc clang-18 SHA256`
 with the independently verified compiler digest in place of SHA256. The test
 harness generates calls from byte inputs. A general source-file reader,
 AST and standalone compiler are still required for Stage 1.

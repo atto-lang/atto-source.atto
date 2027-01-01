@@ -15,11 +15,11 @@ node bootstrap/embed_core.mjs > "$tmp/seed_core.h"
 } > "$tmp/unit.atto"
 "$compiler" "$tmp/unit.atto" > "$tmp/unit.ll"
 grep '^define ' "$tmp/unit.ll"
-clang=${CLANG:-clang-15}
+clang=${CLANG:-clang-18}
 "$clang" -std=c11 -Wall -Wextra -Werror -I"$tmp" -c bootstrap/source_driver.c -o "$tmp/driver.o"
 "$compiler" src/bootstrap_emit.atto > "$tmp/emit.ll"
 grep -q '^define i64 @seed_emit_llvm(' "$tmp/emit.ll"
-"${OPT:-opt-15}" -S -passes='internalize,globaldce' \
+"${OPT:-opt-18}" -S -passes='internalize,globaldce' \
     -internalize-public-api-list=seed_emit_llvm "$tmp/emit.ll" -o "$tmp/output.ll"
 "$clang" -std=c11 -Wall -Wextra -Werror -c bootstrap/emit_io.c -o "$tmp/io.o"
 "$clang" "$tmp/driver.o" "$tmp/io.o" "$tmp/unit.ll" "$tmp/output.ll" -o "$out"
