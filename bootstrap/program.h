@@ -120,6 +120,13 @@ static int module_alias(Program *p,Token name) {
         if(p->aliases[i].kind && same(p,name,p->aliases[i])) return i;
     return 0;
 }
+// `core.identity` names the unit core/identity. Returns 1 for a dotted name.
+static int dotted_unit(char *name) {
+    if(strncmp(name,"core.",5) && strncmp(name,"alloc.",6) && strncmp(name,"std.",4)) return 0;
+    for(char *c=name;*c;c++) if(*c=='/') return 0;
+    for(char *c=name;*c;c++) if(*c=='.') *c='/';
+    return 1;
+}
 static void import_unit(Program *p) {
     advance(p);
     if(!word(p,p->tok,"module")) fail_at(p,p->tok,-62);
@@ -130,18 +137,22 @@ static void import_unit(Program *p) {
     const unsigned char *s=p->src.bytes;
     size_t n=p->src.length, i=p->cursor;
     while(i<n && strchr(" \t\r\n",s[i]) && s[i]) i++;
-    if(i==n || (s[i]!='"' && s[i]!=39)) fail_at(p,p->tok,-62);
-    unsigned char quote=s[i++];
+    if(i==n) fail_at(p,p->tok,-62);
+    int quoted=s[i]=='"' || s[i]==39;
+    unsigned char quote=quoted ? s[i++] : 0;
     size_t start=i;
-    while(i<n && s[i]!=quote) i++;
+    if(quoted) while(i<n && s[i]!=quote) i++;
+    else while(i<n && s[i] && strchr("abcdefghijklmnopqrstuvwxyz0123456789_.",s[i])) i++;
     Token path={1,start,i};
     if(i==n || i-start>=96 || memchr(s+start,0,i-start)) fail_at(p,path,-62);
     char unit[96]={0};
     memcpy(unit,s+start,i-start);
     char *key=unit;
+    int dotted=dotted_unit(unit);
+    if(!quoted && !dotted) fail_at(p,path,-62);
     if(!strncmp(key,"atto.",5)) key+=5;
     size_t len=strlen(key);
-    if(len>5 && !strcmp(key+len-5,".atto")) key[len-5]=0;
+    if(!dotted && len>5 && !strcmp(key+len-5,".atto")) key[len-5]=0;
     if(!strcmp(unit,"atto.runtime.actor")) fail_at(p,path,-66);
     if(!strncmp(key,"alloc/",6) && !p->provider) fail_at(p,path,-63);
     if(!strncmp(key,"std/",4) && !p->hosted) fail_at(p,path,-64);
@@ -150,7 +161,7 @@ static void import_unit(Program *p) {
     if(!id) fail_at(p,path,!strncmp(key,"std/",4)?-65:-62);
     if(p->aliases[id].kind) fail_at(p,alias,-51);
     p->aliases[id]=alias;
-    p->cursor=i+1;
+    p->cursor=i+quoted;
     advance(p);
     take(p,';');
 }
