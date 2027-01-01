@@ -114,6 +114,10 @@ const good = [
     [sizes+bounds+unit('if sizes.size_mul_fits(12,4,48) && !sizes.size_add_fits(9223372036854775807,1,9223372036854775807) && bounds.byte_range_valid(4,3,1) then 42 else 0 fi'),42n],
     [sizes+'fnc clamp_int(int x):int {return x;}'+unit('sizes.clamp_int(99,0,40)+clamp_int(2)'),42n],
     ['import module id from "atto.core/identity";'+unit('id.identity(42)'),42n],
+    ['import module id from core.identity;'+unit('id.identity(42)'),42n],
+    ["import module id from 'core.identity' ;"+unit('id.identity(42)'),42n],
+    ['import module a from alloc.arena_lifecycle;'+unit('if a.arena_can_free(true,true,0,0,0,0,0) then 42 else 0 fi'),42n,['--allocator-provider=bounded-arena']],
+    ['import module w from std.stream_watermarks;'+unit('if w.stream_should_pause(8,8) then 42 else 0 fi'),42n,['--profile=std']],
     [contracts.core['stdlib/core/size_math.atto']+unit('if size_mul_fits(12,4,48) && !size_mul_fits(12,5,48) && size_mul_fits(0,9223372036854775807,0) then clamp_int(99,0,42) else 0 fi'),42n],
     [contracts.core['stdlib/core/byte_bounds.atto']+unit('if byte_u8_valid(255) && !byte_range_valid(9223372036854775807,9223372036854775807,1) then 42 else 0 fi'),42n],
     [readByte+unit('read([0,128,255],2)'),255n],
@@ -574,6 +578,9 @@ try {
 } finally {rmSync(work,{recursive:true,force:true});}
 for(const [profile,src,code] of [
     ['core','import module f from "atto.std/fs";',-64],
+    ['core','import module f from std.fs;',-64],
+    ['std','import module f from "std.fs";',-65],
+    ['std','import module b from alloc.byte_region;',-63],
     ['std','import module f from "atto.std/fs";',-65],
     ['std','import module b from "atto.alloc/byte_region";',-63],
     ['std','import module actors from "atto.runtime.actor";',-66]
@@ -592,6 +599,11 @@ const bad=[
     [sizes+sizes+unit('1'),-51],
     ['import module a from "atto.core/../std/fs";'+unit('1'),-62],
     ['import module a from pkg "core.size_math";'+unit('1'),-62],
+    ['import module a from pkg core.size_math;'+unit('1'),-62],
+    ['import module a from core.nope;'+unit('1'),-62],
+    ['import module a from core.size_math.atto;'+unit('1'),-62],
+    ['import module a from size_math;'+unit('1'),-62],
+    [sizes+'import module again from core.size_math;'+unit('1'),-51],
     ['import module a from "ores.core/size_math";'+unit('1'),-62],
     [locals('let x=0; while false do set x <- 2; return 0;'),-40],
     [readByte+unit('read([],0)'),-61],
