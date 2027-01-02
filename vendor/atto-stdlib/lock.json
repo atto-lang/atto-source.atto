@@ -66,6 +66,12 @@
       "output": "stdlib/perf.atto",
       "source_sha256": "0de4f716d1e473729366997a2e54dacbc67f19b489529f71b755cd955ad693ce",
       "output_sha256": "0de4f716d1e473729366997a2e54dacbc67f19b489529f71b755cd955ad693ce"
+    },
+    {
+      "source": "stdlib/std/test_assert.atto",
+      "output": "stdlib/std/test_assert.atto",
+      "source_sha256": "1a7aad4dec4ed5bd6303800989b9d2fefa33cd5f35ba591f7027a5f03d11faad",
+      "output_sha256": "1a7aad4dec4ed5bd6303800989b9d2fefa33cd5f35ba591f7027a5f03d11faad"
     }
   ]
 }
