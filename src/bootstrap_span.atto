@@ -1,0 +1,46 @@
+// Streaming decimal, product and sum parser for immutable byte inputs.
+// Fold products before sums. Each half-open input span continues the
+// previous one. A space ends a token without joining adjacent decimals.
+// Failure is -(first invalid byte offset + 1), including EOF.
+define struct Span as
+    int start;
+    int stop;
+end
+
+fnc parse_digits(Array<byte> source): int {
+    val size=source.length;
+    let i=0;
+    let expecting=true;
+    let number=0;
+    let product=1;
+    let sum=0;
+    while i<size {
+        // Respect the per-loop work limit without limiting token lengths.
+        val Span window=Span{start:i,stop:if size-i>1024 then i+1024 else size fi};
+        while i<window.stop {
+            val b=source[i];
+            if b>=48 && b<=57 {
+                if expecting {
+                    set expecting <- false;
+                } else {
+                    if source[i-1] eq 32 {return -1-i;}
+                }
+                set number <- number*10+(b-48);
+            } else {
+                if b neq 32 {
+                    if expecting || (b neq 42 && b neq 43) {return -1-i;}
+                    set product <- product*number;
+                    if b eq 43 {
+                        set sum <- sum+product;
+                        set product <- 1;
+                    }
+                    set number <- 0;
+                    set expecting <- true;
+                }
+            }
+            set i <- i+1;
+        }
+    }
+    if expecting {return -1-size;}
+    return sum+product*number;
+}

@@ -220,15 +220,16 @@ this bootstrap subset.
 
 ### Atto parser experiment
 
-The executable fixture tests/fixtures/span_parser.atto scans up to 1024
-ASCII bytes into local arrays of kinds and half-open source spans. It
-parses unsigned decimals, spaces, addition and multiplication with normal
-precedence. It accepts at most 63 tokens. A longer input or an empty
-buffer returns -1. Token and syntax errors return minus one minus the
-byte offset. The native test harness reads stdin directly. The tests
-compare valid results against both independent expected values and the C
-Pratt parser and exercise unseen native inputs. The production driver
-still uses the C parser.
+The Atto parser in `src/bootstrap_span.atto` accepts immutable byte input
+and folds unsigned decimal, product and sum tokens in one pass. It retains
+constant storage across consecutive 1 KiB windows, including when a
+number crosses a window boundary. Its first syntax error is encoded as
+-1 minus the byte offset, with EOF at the input length. Arithmetic still
+uses checked signed integers. Native tests cover the entire 64 KiB source
+envelope at both optimization levels, including a 65,535-token input.
+Closed evaluation still has the driver's independent work budget.
+Small inputs are also compared against the C Pratt parser, which remains
+the production parser for general Atto source.
 
 ### Nominal scalar structs and AST storage
 
@@ -240,7 +241,7 @@ execute in written order and slots follow declaration order. This stage
 supports up to 64 struct types with nonempty int or bool fields. Nested
 structs, field mutation and aggregate function boundaries remain unsupported.
 
-The parser fixture constructs Span values and stores expression nodes in
+The separate `tests/fixtures/span_parser.atto` AST regression constructs Span values and stores expression nodes in
 a local 63-entry arena. Children precede parents. Once parsing has
 consumed every span, evaluation reuses the span starts for results and
 checks child IDs before reading them.
