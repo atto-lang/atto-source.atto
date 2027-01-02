@@ -1,3 +1,4 @@
+import {regionCases,checkRegions} from './region_driver.mjs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -288,7 +289,7 @@ modules.push(
     [sizes+'define module sizes.mine {pub fnc top(int n):int {return sizes.clamp_int(n,0,42);}}'+unit('sizes.mine.top(99)'),42n],
     ['define module foo {pub fnc all(bool a):int {return if And(a,true) then Integer.rem(85,43) else 0 fi;}}'+unit('foo.all(true)'),42n]
 );
-good.push(...modules);
+good.push(...modules,...regionCases);
 for (let n=6n;n<=62n;n+=7n) {
     const k=1n<<n;
     for (const v of [k-1n,k,-k,-k-1n]) good.push([unit(String(v)),v]);
@@ -570,6 +571,7 @@ for(const [source,want] of [...samples,...errors]) {
 }
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
 try {
+    checkRegions(driverRun,clang,work);
     for (const [input,v,flags] of good) {
         const p=driverRun('--program',input,flags);
         assert.equal(p.status,0,String(input)+': '+p.stderr);

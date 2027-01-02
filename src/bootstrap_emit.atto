@@ -554,6 +554,137 @@ fnc ir_statement_join(int id): int {
     return 0;
 }
 
+// The operation IDs match RegionAction. All writes validate before commit.
+fnc ir_region_abi(int capacity): int {
+    stdio.println("%region = type { ptr, i64 }");
+    stdio.println("define internal i64 @region_op(ptr %d, i64 %op, i64 %x, i64 %y, ptr %to) {");
+    stdio.println("  %base = load ptr, ptr %d");
+    stdio.println("  %size = getelementptr %region, ptr %d, i32 0, i32 1");
+    stdio.println("  %n = load i64, ptr %size");
+    stdio.println("  switch i64 %op, label %bad [");
+    stdio.println("    i64 1, label %resize");
+    stdio.println("    i64 2, label %resize");
+    stdio.println("    i64 3, label %length");
+    stdio.println("    i64 4, label %access");
+    stdio.println("    i64 5, label %access");
+    stdio.println("    i64 6, label %access");
+    stdio.println("    i64 7, label %access");
+    stdio.println("    i64 8, label %slice");
+    stdio.println("  ]");
+    stdio.println("resize:");
+    stdio.print("  %allowed = icmp ule i64 %x, ");
+    stdio.println(capacity);
+    stdio.println("  br i1 %allowed, label %init, label %bad");
+    stdio.println("init:");
+    stdio.println("  %fresh = icmp eq i64 %op, 1");
+    stdio.println("  %old = select i1 %fresh, i64 0, i64 %n");
+    stdio.println("  br label %fill");
+    stdio.println("fill:");
+    stdio.println("  %i = phi i64 [ %old, %init ], [ %next, %zero ]");
+    stdio.println("  %grow = icmp ult i64 %i, %x");
+    stdio.println("  br i1 %grow, label %zero, label %commit");
+    stdio.println("zero:");
+    stdio.println("  %addr = getelementptr i8, ptr %base, i64 %i");
+    stdio.println("  store i8 0, ptr %addr, align 1");
+    stdio.println("  %next = add i64 %i, 1");
+    stdio.println("  br label %fill");
+    stdio.println("commit:");
+    stdio.println("  store i64 %x, ptr %size");
+    stdio.println("  ret i64 0");
+    stdio.println("length:");
+    stdio.println("  ret i64 %n");
+    stdio.println("slice:");
+    stdio.println("  %ordered = icmp ule i64 %x, %y");
+    stdio.println("  %within = icmp ule i64 %y, %n");
+    stdio.println("  %range = and i1 %ordered, %within");
+    stdio.println("  br i1 %range, label %bind, label %bad");
+    stdio.println("bind:");
+    stdio.println("  %start = getelementptr i8, ptr %base, i64 %x");
+    stdio.println("  %span = sub i64 %y, %x");
+    stdio.println("  %len = getelementptr %region, ptr %to, i32 0, i32 1");
+    stdio.println("  store ptr %start, ptr %to");
+    stdio.println("  store i64 %span, ptr %len");
+    stdio.println("  ret i64 0");
+    stdio.println("access:");
+    stdio.println("  %ok = icmp ult i64 %x, %n");
+    stdio.println("  br i1 %ok, label %at, label %miss");
+    stdio.println("at:");
+    stdio.println("  %p = getelementptr i8, ptr %base, i64 %x");
+    stdio.println("  %peek = icmp eq i64 %op, 4");
+    stdio.println("  %read = icmp eq i64 %op, 6");
+    stdio.println("  %reads = or i1 %peek, %read");
+    stdio.println("  br i1 %reads, label %load, label %check");
+    stdio.println("load:");
+    stdio.println("  %raw = load i8, ptr %p, align 1");
+    stdio.println("  %byte = zext i8 %raw to i64");
+    stdio.println("  ret i64 %byte");
+    stdio.println("check:");
+    stdio.println("  %fits = icmp ule i64 %y, 255");
+    stdio.println("  br i1 %fits, label %store, label %miss");
+    stdio.println("store:");
+    stdio.println("  %v = trunc i64 %y to i8");
+    stdio.println("  store i8 %v, ptr %p, align 1");
+    stdio.println("  ret i64 1");
+    stdio.println("miss:");
+    stdio.println("  switch i64 %op, label %bad [ i64 4, label %absent i64 5, label %refused ]");
+    stdio.println("absent:");
+    stdio.println("  ret i64 -1");
+    stdio.println("refused:");
+    stdio.println("  ret i64 0");
+    stdio.println("bad:");
+    stdio.println("  call void @llvm.trap()");
+    stdio.println("  unreachable");
+    stdio.println("}");
+    return 0;
+}
+
+fnc ir_region_slot(int slot, int capacity): int {
+    stdio.print("  %r");
+    stdio.print(slot);
+    stdio.println(" = alloca %region");
+    if capacity > 0 then
+        stdio.print("  %arena = alloca i8, i64 ");
+        stdio.println(capacity);
+        stdio.println("  %desc = insertvalue %region zeroinitializer, ptr %arena, 0");
+        stdio.print("  store %region %desc, ptr %r");
+        stdio.println(slot);
+    fi
+    return 0;
+}
+
+fnc ir_region_begin(int id, int slot, int action): int {
+    stdio.print("  %v");
+    stdio.print(id);
+    stdio.print(" = call i64 @region_op(ptr %r");
+    stdio.print(slot);
+    stdio.print(", i64 ");
+    stdio.print(action);
+    return 0;
+}
+
+fnc ir_region_operand(int id): int {
+    if id < 0 then
+        stdio.print(", i64 0");
+    else
+        stdio.print(", i64 %v");
+        stdio.print(id);
+    fi
+    return 0;
+}
+
+fnc ir_region_end(int left, int right, int dest): int {
+    if ir_region_operand(left) neq 0 then return -1; fi
+    if ir_region_operand(right) neq 0 then return -1; fi
+    if dest < 0 then
+        stdio.println(", ptr null)");
+    else
+        stdio.print(", ptr %r");
+        stdio.print(dest);
+        stdio.println(")");
+    fi
+    return 0;
+}
+
 // See enum EmitEvent in bootstrap/program.h.
 pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 0 then return ir_prelude(); fi
@@ -590,6 +721,10 @@ pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 37 then return ir_fold(op, a, b, c); fi
     if op eq 38 then return ir_fold(op, a, b, c); fi
     if op eq 39 then return ir_fold(op, a, b, c); fi
+    if op eq 48 then return ir_region_abi(a); fi
+    if op eq 49 then return ir_region_slot(a, b); fi
+    if op eq 50 then return ir_region_begin(a, b, c); fi
+    if op eq 51 then return ir_region_end(a, b, c); fi
     if op eq 47 then return ir_shift(a, b, c); fi
     if op eq 46 then return ir_read_byte(a, b, c); fi
     if op eq 40 then return ir_data(op, a, b); fi
