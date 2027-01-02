@@ -339,7 +339,7 @@ int main(int argc, char **argv) {
         assert.equal(spawnSync(exe,['0',max],{timeout:5000}).signal,'SIGILL');
     }
     console.log('Conditional runtime probe passed at -O0 and -O2');
-    const loop=driverRun('--program','fnc count(int a,int b): int {let x=a; while x<b {set x=x+1;} return x;}'+unit('count(1,2)'));
+    const loop=driverRun('--program','fnc count(int a,int b): int {let x=a; while x<b {set x <- x+1;} return x;}'+unit('count(1,2)'));
     assert.equal(loop.status,0,loop.stderr.toString());
     const wrapper=readFileSync(file,'utf8').split('define i64 @probe(')[1];
     writeFileSync(file,loop.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
@@ -358,14 +358,14 @@ int main(int argc, char **argv) {
     const nested=driverRun('--program',`fnc walk(int a,int b): int {
         let i=0; let sum=0;
         while i<a {
-            set i=i+1;
+            set i <- i+1;
             if i eq 2 do continue; fi
             let j=0;
             while j<b {
-                set j=j+1;
+                set j <- j+1;
                 if j eq 2 {continue;}
                 if j>4 {break;}
-                set sum=sum+i*j;
+                set sum <- sum+i*j;
             }
         }
         return sum;
@@ -390,10 +390,10 @@ int main(int argc, char **argv) {
     const early=driverRun('--program',`fnc search(int a,int b): int {
         let i=0;
         while i<a {
-            set i=i+1;
+            set i <- i+1;
             let j=0;
             while j<b {
-                set j=j+1;
+                set j <- j+1;
                 if j eq i {return i*100+j; }
             }
         }

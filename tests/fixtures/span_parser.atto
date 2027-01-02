@@ -15,21 +15,21 @@ fnc parse_digits(Array<byte> source): int {
     let starts=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
     let ends=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
     let count=0;
-    set i=0;
+    set i <- 0;
     while i<size {
-        if source[i] eq 32 {set i=i+1; continue;}
+        if source[i] eq 32 {set i <- i+1; continue;}
         if count>=63 {return -1-i;}
         set starts[count]=i;
         if source[i]>=48 && source[i]<=57 {
             set kind[count]=2;
-            while i<size && source[i]>=48 && source[i]<=57 {set i=i+1;}
+            while i<size && source[i]>=48 && source[i]<=57 {set i <- i+1;}
         } else {
             set kind[count]=source[i];
             if kind[count] neq 43 && kind[count] neq 42 {return -1-i;}
-            set i=i+1;
+            set i <- i+1;
         }
         set ends[count]=i;
-        set count=count+1;
+        set count <- count+1;
     }
 
     // Parse sum := product ('+' product)* and product := number ('*' number)*.
@@ -40,44 +40,44 @@ fnc parse_digits(Array<byte> source): int {
     let used=0;
     let sum=-1;
     let product=-1;
-    set i=0;
+    set i <- 0;
     while i<count {
         if kind[i] neq 2 {return -1-starts[i];}
         val Span span=Span{stop:ends[i],start:starts[i]};
         let value=0;
         let pos=span.start;
         while pos<span.stop {
-            set value=value*10+(source[pos]-48);
-            set pos=pos+1;
+            set value <- value*10+(source[pos]-48);
+            set pos <- pos+1;
         }
         set tag[used]=2;
         set payload[used]=value;
-        set used=used+1;
+        set used <- used+1;
         if product>=0 {
             set tag[used]=42;
             set payload[used]=product*64+used-1;
-            set used=used+1;
+            set used <- used+1;
         }
-        set product=used-1;
-        set i=i+1;
+        set product <- used-1;
+        set i <- i+1;
         if i eq count || kind[i] eq 43 {
             if sum>=0 {
                 set tag[used]=43;
                 set payload[used]=sum*64+product;
-                set used=used+1;
+                set used <- used+1;
             }
-            set sum=used-1;
-            set product=-1;
+            set sum <- used-1;
+            set product <- -1;
         }
         if i eq count {break;}
         if kind[i] eq 2 {return -1-starts[i];}
-        set i=i+1;
+        set i <- i+1;
         if i eq count {return -1-size;}
     }
     if sum<0 {return -1-size;}
 
     // All spans have been consumed. Reuse span starts for node results.
-    set i=0;
+    set i <- 0;
     while i<used {
         if tag[i] eq 2 {set starts[i]=payload[i];}
         else {
@@ -87,7 +87,7 @@ fnc parse_digits(Array<byte> source): int {
             if tag[i] eq 42 {set starts[i]=starts[left]*starts[right];}
             else {set starts[i]=starts[left]+starts[right];}
         }
-        set i=i+1;
+        set i <- i+1;
     }
     return starts[sum];
 }
