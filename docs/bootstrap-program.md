@@ -117,10 +117,10 @@ pub fnc main(): int {
     let i = 0;
     let sum = 0;
     while i < 10 {
-        set i = i + 1;
+        set i <- i + 1;
         if i eq 2 do continue; fi
         if i > 5 { break; }
-        set sum = sum + i;
+        set sum <- sum + i;
     }
     return sum;
 }
@@ -148,7 +148,7 @@ fnc find(int limit): int {
     let i=0;
     while i<limit {
         if i eq 3 {return i;}
-        set i=i+1;
+        set i <- i+1;
     }
     return -1;
 }
