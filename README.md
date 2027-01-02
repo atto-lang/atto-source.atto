@@ -128,7 +128,11 @@ cargo run -q --manifest-path "$T" -- --compiler . check --upstream ../atto-commo
 cargo run -q --manifest-path "$T" -- --compiler . ratio --list 20   # shared fraction and largest local files
 ```
 
-Pinned at atto-common-source `34d0d9dc`: 4 shared units, 18.4% of library code lines.
+Pinned at atto-common-source `c31395cf`: 13 shared units (including an existing
+compatibility extension) and two explicitly documented local variants. The
+bootstrap embeds the core math, hash and cell modules alongside identity,
+byte bounds and size arithmetic, with separately selected allocation and
+hosted policy units. The library line-share report is 82.86%.
 For extensions, variants and the lock format, see
 [shared core, alloc and std source](https://github.com/atto-lang/atto-common-source/blob/main/docs/SHARED_STDLIB.md).
 <!-- shared-stdlib:end -->

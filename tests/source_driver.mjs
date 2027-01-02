@@ -104,7 +104,11 @@ const sizes='import module sizes from "atto.core/size_math";\n';
 const bounds='import module bounds from "core/byte_bounds.atto";\n';
 const arena='import module a from "atto.alloc/arena_lifecycle";';
 const water='import module w from "atto.std/stream_watermarks";';
+const mathHashCellGuest=readFileSync('contracts/core-math-hash-cell-v1/guest.atto','utf8')
+ .replace(/^import module (math|hash|cell) from "\.\.\/\.\.\/library\/atto\.core\/\1\.atto";$/gm,(_,unitName)=>`import module ${unitName} from core.${unitName};`);
 const good = [
+    [mathHashCellGuest,42n],
+    ['pub fnc main():int {if true; do return 42; fi return 0;}',42n],
     [arena+unit('if a.arena_can_free(true,true,0,0,0,0,0) && !a.arena_can_free(true,true,0,1,0,0,0) then 42 else 0 fi'),42n,['--allocator-provider=bounded-arena']],
     [water+unit('if w.stream_should_pause(8,8) && !w.stream_can_accept(9223372036854775807,1,9223372036854775807) then 42 else 0 fi'),42n,['--profile=std']],
     [water+arena+unit('if w.stream_may_resume(3,4,10) then a.arena_next_generation(41,50) else 0 fi'),42n,['--profile=std','--allocator-provider=bounded-arena']],
@@ -591,6 +595,7 @@ for(const [profile,src,code] of [
     assert.equal(JSON.parse(result.stderr).code,code);
 }
 const bad=[
+    ['pub fnc main():int {if true; then return 42; fi return 0;}',-40],
     [arena+unit("1"),-63],[water+unit("1"),-64],
     ...contracts.reject.map(c=>[c.source,c.code]),
     ...contracts.scalar.filter(c=>c.kind==='negative').map(c=>[c.source,c.id.includes('overflow')?-52:c.id.includes('reassignment')?-40:-1]),

@@ -20,6 +20,7 @@ sed -E 's@//.*@@; s/^pub //; s/^fnc ([a-z_]+)\((.*)\): int/int64_t \1(\2)/; s/\b
 
 printf '#include <stdint.h>\n#include "lexer.h"\n#include "precedence.h"\n' > "$tmp/projected.c"
 # Map only the emitter's literal and integer print calls for the host test.
+# LLVM predicates inside printed literals must retain their original spelling.
 {
   echo '#include "bootstrap/emit_io.c"'
   sed -E '/^pub fnc main/,$d
@@ -27,8 +28,8 @@ printf '#include <stdint.h>\n#include "lexer.h"\n#include "precedence.h"\n' > "$
     s/^fnc ([a-z_]+)\((.*)\): int/int64_t \1(\2)/
     s/\bint\b/int64_t/g
     s/if (.*) then/if (\1) {/
-    s/ eq / == /g
-    s/ neq / != /g
+    /^[[:space:]]*stdio\.(print|println)\("/!s/ eq / == /g
+    /^[[:space:]]*stdio\.(print|println)\("/!s/ neq / != /g
     s/^    else$/    } else {/
     s/\bfi\b/}/g
     s/stdio.println\(([a-z_]+)\);/ores_string_print_i64(\1,1);/

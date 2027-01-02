@@ -306,9 +306,11 @@ pub fnc main(): int {
 }
 ```
 
-The build embeds the pinned Atto sources for identity, byte_bounds and
-size_math. Node is required at build time. Core imports select from those three
-sources, with no filesystem or package fallback. A unit is parsed once
+The build embeds the pinned Atto sources for identity, byte_bounds,
+size_math, math, hash and cell. Node is required at build time. The named
+math, hash and cell modules are verified byte-for-byte before their outer
+module frame is removed for the existing import namespace. Core imports
+select from those six sources without filesystem or package fallback. A unit is parsed once
 and has a distinct function namespace. Only its public functions are
 callable through the alias. The combined input and selected units must
 fit the 65536-byte scanner budget. The driver accepts both return annotation

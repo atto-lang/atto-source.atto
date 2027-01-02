@@ -1,18 +1,26 @@
-# Self-hosted Atto compiler core math/hash/cell bootstrap candidates
+# Shared core math, hash and cell in the Atto bootstrap
 
-This repository is a **bootstrap-only** AttoLang compiler project, not a
-runnable self-hosted compiler. Three independently owned
-`library/atto.core/*.atto` modules establish source API candidates only.
-The Python source-free test pins their Git blob SHA-1 identities and
-golden integer/byte-fold vectors. These are **not** compiler tests.
+The three `library/atto.core/*.atto` modules are pinned from
+`atto-common-source` and keep their existing paths and public declarations.
+The Python source test verifies their Git blob identities and golden integer
+and byte-fold vectors. The build verifies canonical source bytes before
+extracting each declared module's member bodies for the registered imports
+`core.math`, `core.hash` and `core.cell`.
 
-`core/math` is checked signed integer min/max/signum/closed bounds.
-`core/hash` uses a bounded five-step noncryptographic polynomial fold
-modulo 1,000,000,007; no host hash or unbounded loop.
-`core/cell` provides pure borrow-state admission policy only, not
-Cell<T> / RefCell<T> and no borrowing permission.
+`core/math` implements total signed integer min/max/signum/closed bounds.
+`core/hash` uses a bounded five-step, noncryptographic polynomial fold modulo
+1,000,000,007. The five descending conditional subtractions avoid division
+and loop lowering in the bounded bootstrap profile.
+`core/cell` supplies pure borrow-state admission predicates. Compiler ownership,
+root identity, generation and lifetime still gate actual loans and mutable storage.
 
-Promotion requires a separately pinned trusted Atto bootstrap compiler
-to compile/link/execute the fixture, then real Stage 1->2->3 self-rebuild
-with reproducible binary hashes, caller-independent core source authority,
-and negative borrowing/overflow/import tests. The hash uses descending powers-of-two conditional subtraction to avoid loop lowering and floating division in the bounded bootstrap profile. External bootstrap guest qualification is separate from self-hosting. Guest status NOT_EXECUTED.
+The external Stage-0 guest test (`tests/freestanding-core-stage0-guest.mjs`)
+checks the source pin, stages the three declarations with the historical
+math/hash/cell guest, and executes its 31 checks through emitted WebAssembly.
+The bootstrap source driver test also exercises the fixture through the
+registered built-in imports. The native-driver origin workflow builds that
+driver from Atto sources with the LLVM compiler. The host C projection
+provides separate local checks of the compiler adapter.
+
+Full self-hosting still requires Stage 1→2→3 reproducible rebuilds and
+compiler-enforced borrow, overflow and import conformance.

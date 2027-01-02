@@ -61,6 +61,34 @@ try{
   assert.equal(instance.exports.panic_code.value,0);
   rmSync(output);
  }
+ // The three named core units use the same physical sources and public
+ // member names as the historical external-bootstrap guest fixture. This
+ // scalar Stage-0 lane stages the declarations in a single source unit.
+ const modulePins={
+  math:'ea286b2d64442e9427d94f347f749358d3feb529',
+  hash:'6857c5059c9eee7614811201a5457735d4a3b636',
+  cell:'0a53733d981a7f9beaf7a3fbbe5a2cc27b1c07c6'
+ };
+ const modules=Object.entries(modulePins).map(([name,sha])=>{
+  const bytes=readFileSync(new URL('../library/atto.core/'+name+'.atto',import.meta.url));
+  assert.equal(createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex'),sha);
+  return bytes.toString('utf8');
+ }).join('\n');
+ const fixture=readFileSync(new URL('../contracts/core-math-hash-cell-v1/guest.atto',import.meta.url),'utf8');
+ const imports=fixture.match(/^import module .*;$/gm)??[];
+ assert.deepEqual(imports,Object.keys(modulePins).map(name=>`import module ${name} from "../../library/atto.core/${name}.atto";`));
+ const input=join(dir,'module-guest.atto'),output=join(dir,'module-guest.wasm');
+ writeFileSync(input,modules+'\n'+fixture.replace(/^import module .*;$/gm,''));
+ const r=spawnSync(compiler,[input,'-o',output],{encoding:'utf8',timeout:120000,maxBuffer:4*1024*1024});
+ assert.ifError(r.error);assert.equal(r.signal,null);assert.equal(r.status,0,r.stderr);
+ const mod=new WebAssembly.Module(readFileSync(output));
+ assert.deepEqual(WebAssembly.Module.imports(mod),[]);
+ const instance=new WebAssembly.Instance(mod,{});
+ assert.equal(instance.exports.main(),42n);
+ assert.equal(instance.exports.panic_code.value,0);
+ const checks=(fixture.match(/^  if /gm)??[]).length;
+ assert.equal(checks,31);
  assert.equal(digest(readFileSync(compiler)),pin);
  console.log('ATTO_CORE_STAGE0_GUEST_PASS cases='+cases.length);
+ console.log('ATTO_CORE_STAGE0_MODULE_GUEST_PASS checks='+checks);
 }finally{rmSync(dir,{recursive:true,force:true});}

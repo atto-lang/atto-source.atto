@@ -3,6 +3,7 @@
 #include <inttypes.h>
 #include <string.h>
 #include <setjmp.h>
+#include "seed_core.h"
 
 extern int64_t seed_binding_mode(int64_t,int64_t);
 extern int64_t seed_binary_type(int64_t,int64_t,int64_t);
@@ -18,7 +19,7 @@ extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
 
 enum { FUNCTIONS=64, BINDINGS=64, MAX_ARRAY=64, EXTRA_CELLS=384,
-       SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, CORE=5, MODULES=64, PARTS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
+       SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, CORE=sizeof(core_units)/sizeof(core_units[0])-1, MODULES=64, PARTS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
 typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE, BYTE_LITERAL, BYTE_LENGTH, BYTE_READ, BYTE_REF } Op;
 typedef enum { INFER, I64, BOOL, BYTES } Type;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
@@ -111,7 +112,6 @@ static Token take(Program *p,int k) {
     advance(p);
     return t;
 }
-#include "seed_core.h"
 
 // Select only compiler-owned, hash-checked sources. Never fall back to disk.
 static int module_alias(Program *p,Token name) {
@@ -634,7 +634,10 @@ static int statements(Program *p,Function *f,int depth,int loop) {
             int cond=expression(p,f,1,0);
             int br=node(p,(Expr){.op=STMT_IF,.at=t,.left=cond});
             int braces=p->tok.kind=='{';
-            take(p,braces?'{':p->tok.kind==THEN_K?THEN_K:DO_K);
+            // The older canonical core sources also spell the statement
+            // delimiter '; do'. A separator is legal only before 'do'.
+            if(p->tok.kind==';') { advance(p); take(p,DO_K); }
+            else take(p,braces?'{':p->tok.kind==THEN_K?THEN_K:DO_K);
             int yes=statements(p,f,depth+1,loop), no=0;
             if(braces) take(p,'}');
             int mid=node(p,(Expr){.op=STMT_ELSE,.at=t,.slot=br});
