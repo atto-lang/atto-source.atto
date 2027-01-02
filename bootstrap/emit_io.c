@@ -45,6 +45,18 @@ int64_t ores_string_print(int64_t handle,int64_t newline) {
 int64_t ores_string_print_i64(int64_t value,int64_t newline) {
     return ores_string_print(ores_string_from_i64(value),newline);
 }
+// Export names are the only source-derived text allowed in LLVM output.
+// Recheck the complete identifier before copying anything into the buffer.
+int emit_identifier(const unsigned char *s,size_t n) {
+    if(!n) return -1;
+    for(size_t i=0;i<n;i++) {
+        unsigned c=s[i];
+        if(c!='_' && !(c>='A' && c<='Z') && !(c>='a' && c<='z') &&
+           !(i && c>='0' && c<='9')) return -1;
+    }
+    if(ores_string_print(ores_string_literal((const char *)s,(int64_t)n),0)) return -1;
+    return (int)ores_string_print(ores_string_literal("__",2),0);
+}
 int publish_module(void) {
     if (failed || pending || !length) return -1;
     return fwrite(buffer,1,length,stdout)==length ? 0 : -1;

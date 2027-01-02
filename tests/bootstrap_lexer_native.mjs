@@ -56,6 +56,8 @@ try {
     assert(boundary > 0);
     const program = scalar.slice(0,boundary)+'\n'+source+'\n'+
         readFileSync('src/bootstrap_expression.atto','utf8')+'\n'+
+        readFileSync('src/bootstrap_unit.atto','utf8')+'\n'+
+        readFileSync('src/bootstrap_program.atto','utf8')+'\n'+
         readFileSync('src/bootstrap_precedence.atto','utf8');
     const expressions = [];
     for (let a=0;a<10;a++) for (let b=0;b<10;b++) for (const op of '+-*') {

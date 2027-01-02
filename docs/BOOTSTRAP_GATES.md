@@ -11,7 +11,7 @@ Tracking RFC: https://github.com/atto-lang/atto-spec/issues/70
 - **Stage 2:** compiler built by compiling all stage-1 source with stage 1.
 - **Stage 3:** compiler built by compiling all stage-1 source with stage 2.
 
-**As of this seed in the dedicated repository: no stage-1, stage-2, or stage-3 executable exists.**
+**Full compiler stages remain pending.** The [scalar frontend build](bootstrap-program.md#rebuilding-the-scalar-frontend) links and runs successive drivers, including the Atto scanner. These share a C parser and a seed-compiled emitter. Their local stage numbers measure only the frontend rebuild.
 The three-byte source fragment kernel is a small component, not a self-hosted
 compiler. Neither Rust host-model tests nor Node-generated WebAssembly execution are
 Atto-compiled guest-language evidence. Their status must be recorded separately.

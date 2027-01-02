@@ -78,5 +78,5 @@ pub fnc seed_prec_finish(int state): int {
     if result > 16383 then return -32; fi
     if result < -64 then return -5; fi
     if result > 63 then return -6; fi
-    return 66 + signed_leb128_byte(result) * 256 + 11 * 65536;
+    return 66 + seed_sleb_group(result) * 256 + 11 * 65536;
 }

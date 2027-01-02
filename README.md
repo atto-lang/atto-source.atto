@@ -19,11 +19,14 @@ The dedicated repository for a compiler implemented **in AttoLang itself**.
 
 Specification and requirements: [atto-spec#70](https://github.com/atto-lang/atto-spec/issues/70).
 
+The [bootstrap driver](docs/bootstrap-program.md#compile-only-and-library-modes) can emit an executable module without evaluating it or a library without a main function. Its [frontend rebuild](docs/bootstrap-program.md#rebuilding-the-scalar-frontend) includes the Atto scanner. The parser and type checker still depend on C, and the emitter still needs the external seed compiler.
+
 ## Distinct backend responsibilities
 
 - **atto-source.atto (this repository):** portable compiler frontend, independent typed HIR/MIR, verifier, optimization, and code generators authored in `.atto`; eventual Stage-1/2/3 self-compilation.
 - **atto-source.llvm:** native LLVM AOT compiler and possible trusted Stage-0 bootstrap tool.
-- **atto-source.java:** Java/GraalVM reference language implementation and alternative Stage-0 compiler.
+- **atto-source.java:** direct JVM bytecode implementation.
+- **atto-source.graal:** separate Graal/Truffle implementation.
 - **atto-source.forge:** independent native C++20 engine; not the Atto-authored self-hosted compiler.
 - **atto-source.cranelift:** independent native backend with experimental JIT work.
 

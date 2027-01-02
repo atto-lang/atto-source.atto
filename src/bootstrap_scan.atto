@@ -1,0 +1,71 @@
+// One program token over an immutable byte view. The caller resumes at stop.
+// Each 64 KiB endpoint fits in radix 65537, including EOF. Negative packets
+// carry the positive magnitude of a diagnostic in place of the token kind.
+fnc scan_packet(int start, int stop, int kind): int {
+    return (start * 65537 + stop) * 256 + kind;
+}
+
+fnc scan_finish(Array<byte> source, int start, int stop, int kind): int {
+    if kind eq 1 && stop-start<=8 {
+        let word=0;
+        let i=start;
+        while i<stop {
+            set word <- word*128+source[i];
+            set i <- i+1;
+        }
+        return scan_packet(start,stop,seed_program_word(word));
+    }
+    val look=if stop<source.length then source[stop] else -1 fi;
+    if kind eq 38 || kind eq 124 {
+        if look neq kind {return -scan_packet(start,stop,40);}
+        return scan_packet(start,stop+1,if kind eq 38 then 156 else 157 fi);
+    }
+    if look eq 61 {
+        if kind eq 61 {return scan_packet(start,stop+1,147);}
+        if kind eq 33 {return scan_packet(start,stop+1,148);}
+        if kind eq 60 {return scan_packet(start,stop+1,149);}
+        if kind eq 62 {return scan_packet(start,stop+1,150);}
+    }
+    return scan_packet(start,stop,kind);
+}
+
+pub fnc scan_next(Array<byte> source, int offset): int {
+    val size=source.length;
+    if size>65536 {return -scan_packet(65536,65536,21);}
+    if offset<0 || offset>size {return -scan_packet(0,0,2);}
+    let start=offset;
+    let i=offset;
+    let pending=0;
+    let comment=false;
+    // Preserve token state across windows below the per-loop work limit.
+    while i<=size {
+        val stop=if size-i>=1024 then i+1024 else size+1 fi;
+        while i<stop {
+            val b=if i<size then source[i] else -1 fi;
+            if comment && b neq -1 {
+                if b eq 10 {set comment <- false;}
+                set start <- i+1;
+            } else {
+                val step=seed_program_step(start,i,pending,b);
+                if step<0 {return -scan_packet(i,if i<size then i+1 else i fi,-step);}
+                if step eq 3 {return scan_packet(i,i,3);}
+                if step>3 {
+                    val kind=Integer.rem(step,256);
+                    val next=step/256;
+                    // A pending name or number stops before its delimiter.
+                    // Replay that delimiter on the following scan.
+                    if kind eq 47 && next<size && source[next] eq 47 {
+                        set comment <- true;
+                    } else {
+                        return scan_finish(source,start,next,kind);
+                    }
+                } else {
+                    set pending <- step;
+                    if step eq 0 {set start <- i+1;}
+                }
+            }
+            set i <- i+1;
+        }
+    }
+    return -scan_packet(size,size,43);
+}

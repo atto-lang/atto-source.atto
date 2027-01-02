@@ -5,19 +5,10 @@
 #include <setjmp.h>
 #include "seed_core.h"
 
-extern int64_t seed_binding_mode(int64_t,int64_t);
-extern int64_t seed_binary_type(int64_t,int64_t,int64_t);
-extern int64_t seed_arm_type(int64_t,int64_t,int64_t);
-extern int64_t seed_return_flow(int64_t,int64_t,int64_t);
-extern int64_t seed_call_limit(void);
-extern int64_t seed_loop_limit(void);
-extern int64_t seed_loop_admit(int64_t,int64_t);
 extern int publish_module(void);
+extern int emit_identifier(const unsigned char *,size_t);
 extern int64_t seed_emit_llvm(int64_t,int64_t,int64_t,int64_t);
-extern int64_t seed_infix_power(int64_t);
-extern int64_t seed_decimal_step(int64_t,int64_t,int64_t);
-extern int64_t seed_sleb_group(int64_t);
-extern int64_t seed_sleb_tail(int64_t);
+typedef enum { PROGRAM, COMPILE, LIBRARY, SLEB, TRACE } Output;
 
 enum { FUNCTIONS=64, BINDINGS=64, MAX_ARRAY=64, EXTRA_CELLS=384,
        SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, CORE=sizeof(core_names)/sizeof(core_names[0])-1, MODULES=64, PARTS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
@@ -100,6 +91,26 @@ static int field_index(Program *p,Shape *s,Token t) {
     for(int i=0;i<s->count;i++) if(same(p,s->fields[i],t)) return i;
     return -1;
 }
+#ifdef REBUILT_FRONTEND
+// The linked Atto scanner owns all tokenization in rebuilt program modes.
+// Validate its packet before using an offset, including on diagnostic paths.
+extern int64_t atto_scan_next__si_i(const unsigned char *,int64_t,int64_t);
+static void advance(Program *p) {
+    size_t cursor=p->cursor, limit=p->src.length;
+    Token invalid={0,cursor,cursor};
+    if(cursor>limit || limit>LIMIT) fail_at(p,invalid,-43);
+    int64_t raw=atto_scan_next__si_i(p->src.bytes,(int64_t)limit,(int64_t)cursor);
+    uint64_t packet=raw<0 ? 0-(uint64_t)raw : (uint64_t)raw;
+    uint64_t bounds=packet/256;
+    if(bounds/65537>limit) fail_at(p,invalid,-43);
+    Token t={(int)(packet%256),(size_t)(bounds/65537),(size_t)(bounds%65537)};
+    if(!t.kind || t.start<cursor || t.end<t.start || t.end>limit) fail_at(p,invalid,-43);
+    if(raw<0) fail_at(p,t,-t.kind);
+    if(t.kind==3 ? t.start!=limit : t.start==t.end) fail_at(p,invalid,-43);
+    p->cursor=t.end;
+    p->tok=t;
+}
+#else
 static void advance(Program *p) {
     Token t=next_token(p->src,&p->cursor,1);
     while(t.kind=='/' && p->cursor<p->src.length && p->src.bytes[p->cursor]=='/') {
@@ -119,6 +130,7 @@ static void advance(Program *p) {
     }
     p->tok=t;
 }
+#endif
 static Token take(Program *p,int k) {
     Token t=p->tok;
     if(t.kind!=k) fail_at(p,t,-40);
@@ -1072,11 +1084,31 @@ enum EmitEvent {
     BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY, CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE,
     CMP_GE, IF_START, IF_ELSE, IF_JOIN, LOOP_BEGIN, LOOP_CHECK, LOOP_END, CELL, READ_CELL, WRITE_CELL,
     EXIT_LOOP, REPEAT_LOOP, STMT_JOIN, RETURN_EARLY, CLOSE_DEAD, DIVIDE, REMAIN, ARRAY, ALIAS, ADDRESS, FOLD_AND, FOLD_OR, FOLD_XOR,
-    DATA_START, DATA_BYTE, DATA_END, VIEW_ARG, DATA_ARG, VIEW_LENGTH, VIEW_READ, SHIFT_SIGNED, REGION_ABI, REGION_SLOT, REGION_BEGIN, REGION_END
+    DATA_START, DATA_BYTE, DATA_END, VIEW_ARG, DATA_ARG, VIEW_LENGTH, VIEW_READ, SHIFT_SIGNED, REGION_ABI, REGION_SLOT, REGION_BEGIN, REGION_END,
+    EXPORT_START, EXPORT_TYPE, EXPORT_ARG, EXPORT_CHECK, EXPORT_CALL, EXPORT_END
 };
 
 static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
     if(seed_emit_llvm(op,a,b,c)!=0) fail_at(p,p->tok,-56);
+}
+
+// Only checked top-level functions cross this boundary. Names come from
+// actual declaration tokens, never comments, import paths or source order.
+static void export_function(Program *p,int id) {
+    const Function *f=&p->fn[id];
+    Token name=f->name;
+    emit(p,EXPORT_START,0,0,0);
+    if(emit_identifier(p->src.bytes+name.start,name.end-name.start)) fail_at(p,name,-56);
+    for(int j=0;j<f->arity;j++) emit(p,EXPORT_TYPE,f->types[j],0,0);
+    emit(p,EXPORT_TYPE,f->returns,1,0);
+    for(int j=0;j<f->arity;j++) emit(p,EXPORT_ARG,j,f->types[j],0);
+    emit(p,EXPORT_CHECK,0,0,0);
+    for(int j=0;j<f->arity;j++) {
+        if(f->types[j]!=I64) emit(p,EXPORT_CHECK,j,f->types[j],0);
+    }
+    emit(p,EXPORT_CALL,id,0,0);
+    for(int j=0;j<f->arity;j++) emit(p,f->types[j]==BYTES?VIEW_ARG:ARGUMENT,j,j,0);
+    emit(p,EXPORT_END,0,0,0);
 }
 
 // Each function owns one contiguous postorder slice, ending at its
@@ -1189,11 +1221,14 @@ static void lower_module(Program *p) {
         }
         emit(p,p->nodes[f->result].op==DEAD_END?CLOSE_DEAD:RETURN_VALUE,ref[f->result],0,0);
     }
-    emit(p,ENTRY,p->entry,0,0);
+    if(p->entry>=0) emit(p,ENTRY,p->entry,0,0);
+    else for(int id=0;id<p->nf;id++) {
+        if(!p->fn[id].module && p->fn[id].exported) export_function(p,id);
+    }
     if(publish_module()!=0) fail_at(p,p->tok,-56);
 }
 
-static int program(Source src,int sleb,int hosted,int provider,int trace) {
+static int program(Source src,Output mode,int hosted,int provider) {
     static Program arena;
     Program *p=&arena;
     static unsigned char combined[LIMIT];
@@ -1211,7 +1246,12 @@ static int program(Source src,int sleb,int hosted,int provider,int trace) {
         else if(p->nf) fail_at(p,first,-40);
         else shape_declaration(p);
     }
-    if(p->entry<0) fail_at(p,p->tok,-40);
+    if(mode==LIBRARY) {
+        if(p->entry>=0) fail_at(p,p->fn[p->entry].name,-40);
+        int exported=0;
+        for(int i=0;i<p->nf;i++) exported|=!p->fn[i].module && p->fn[i].exported;
+        if(!exported) fail_at(p,p->tok,-40);
+    } else if(p->entry<0) fail_at(p,p->tok,-40);
     for(int i=1;i<REGION_MODULE;i++) if(p->aliases[i].kind) {
         p->module=i;
         p->cursor=p->src.length;
@@ -1223,10 +1263,16 @@ static int program(Source src,int sleb,int hosted,int provider,int trace) {
     }
     resolve_calls(p);
     check_types(p);
-    if(trace) p->trace=trace_start(p);
+    // Compile-only modes retain static checks on every body. A guest trap
+    // belongs to execution, including when the entry function is recursive.
+    if(mode==LIBRARY || mode==COMPILE) {
+        lower_module(p);
+        return fflush(stdout)==0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    if(mode==TRACE) p->trace=trace_start(p);
     int64_t value=invoke(p,p->entry,NULL);
-    if(trace) return trace_write(p,p->trace);
-    if(sleb) {
+    if(mode==TRACE) return trace_write(p,p->trace);
+    if(mode==SLEB) {
         unsigned char bytes[10];
         size_t len=0;
         for(;;) {

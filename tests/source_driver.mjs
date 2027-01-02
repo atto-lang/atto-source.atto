@@ -1,3 +1,5 @@
+import {checkLibrary} from "./library_driver.mjs";
+import {checkScan} from "./bootstrap_scan.mjs";
 import {checkScalarIR} from './scalar_ir.mjs';
 import {regionCases,checkRegions} from './region_driver.mjs';
 import {createHash} from 'node:crypto';
@@ -572,6 +574,8 @@ for(const [source,want] of [...samples,...errors]) {
 }
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
 try {
+    checkLibrary(driver,clang,work);
+    checkScan(driver,clang,work);
     checkRegions(driverRun,clang,work);
     checkScalarIR(driverRun,clang,work,unit,signedLeb);
     for (const [input,v,flags] of good) {
