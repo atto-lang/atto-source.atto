@@ -402,3 +402,10 @@ minimum signed integer without ever negating its magnitude. The signed
 `ashr` operator takes integer operands, associates left and binds below
 addition and above comparisons. A shift outside 0 through 63 gives -68
 during closed evaluation and traps before the LLVM shift at runtime.
+
+### Scalar replay
+
+Use `--scalar-ir` to emit a typed arithmetic transcript and
+`tools/verify_scalar.c` to check it against the corresponding `--sleb`
+artifact. The [wire format and limits](../contracts/atto-scalar-ir-v1.md)
+define the closed expression subset and the scope of the check.

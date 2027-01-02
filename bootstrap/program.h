@@ -75,6 +75,7 @@ typedef struct {
     int shapes_used;
     Function fn[FUNCTIONS];
     Expr nodes[NODES];
+    struct ScalarTrace *trace;
     RegionFrame *frame;
     int regions;
     jmp_buf escape;
@@ -909,8 +910,21 @@ static void check_types(Program *p) {
     }
 }
 
+#include "scalar_trace.h"
 static int64_t invoke(Program *,int,int64_t *);
+static int64_t eval_node(Program *,int,int64_t *,int);
 static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
+    int64_t v=eval_node(p,index,slots,depth);
+    if(p->trace) {
+        ScalarTrace *log=p->trace;
+        if(log->count==NODES) fail_at(p,p->nodes[index].at,-50);
+        log->order[log->count++]=index;
+        log->values[index]=v;
+    }
+    return v;
+}
+
+static int64_t eval_node(Program *p,int index,int64_t *slots,int depth) {
     const Expr *e=&p->nodes[index];
     if(depth>DEPTH || --p->fuel<0) fail_at(p,e->at,-50);
     if(e->op==LITERAL) return e->value;
@@ -1179,7 +1193,7 @@ static void lower_module(Program *p) {
     if(publish_module()!=0) fail_at(p,p->tok,-56);
 }
 
-static int program(Source src,int sleb,int hosted,int provider) {
+static int program(Source src,int sleb,int hosted,int provider,int trace) {
     static Program arena;
     Program *p=&arena;
     static unsigned char combined[LIMIT];
@@ -1209,7 +1223,9 @@ static int program(Source src,int sleb,int hosted,int provider) {
     }
     resolve_calls(p);
     check_types(p);
+    if(trace) p->trace=trace_start(p);
     int64_t value=invoke(p,p->entry,NULL);
+    if(trace) return trace_write(p,p->trace);
     if(sleb) {
         unsigned char bytes[10];
         size_t len=0;
