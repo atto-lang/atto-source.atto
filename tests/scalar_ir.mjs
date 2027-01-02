@@ -19,6 +19,9 @@ export function checkScalarIR(run,clang,work,unit,signedLeb) {
     }
     const min=-(1n<<63n), max=-min-1n;
     const cases=[
+        ['-9223372036854775808 ^^ -1',max],['12 ^^ 10',6n],
+        ['if true ^^ false then 42 else 7 fi',42n],
+        ['if not false and true xor false or false then 42 else 7 fi',42n],
         ['40+2',42n],['2+3*4',14n],['(2+3)*4',20n],
         ['-9223372036854775808',min],['9223372036854775807-1',max-1n],
         ['(-4611686018427387904)*2',min],['-9223372036854775808 ashr 63',-1n],
@@ -47,6 +50,10 @@ export function checkScalarIR(run,clang,work,unit,signedLeb) {
         last.replace('mul 6','mul 5'),last.replace('bool lt','i64 lt'),
         last.replace('guard1','guard0'),last.replace('guard1','unknown'),
         last.replace('scalar.v1','scalar.v2'),last.slice(0,-1),last+'\n',last+'\0',
+        packet('i64 const 41\ni64 const 1\ni64 xor 42'),
+        packet('bool const 1\ni64 const 43\ni64 xor 42'),
+        packet('i64 const 1\ni64 const 0\nbool xor 1\ni64 const 42\ni64 guard1 42'),
+        packet('bool const 1\nbool const 1\nbool xor 1\ni64 const 42\ni64 guard1 42'),
         packet('i64 add 42'),packet('i64 const 1\ni64 const 42'),
         packet('i64 const +42'),packet('i64 const 042'),packet('i64 const 42 '),
         packet('i64 const 42\0ignored'),packet('i64 const '+'9'.repeat(100)),

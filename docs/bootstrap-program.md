@@ -198,6 +198,15 @@ nodes to evaluate only reached operands. Statement conditionals also
 accept then ... fi. Double slash starts a line comment. Comments accept well-formed UTF-8.
 Malformed encodings and NUL bytes are rejected, even after the last statement.
 
+The [canonical Boolean operators](https://github.com/atto-lang/atto-spec/blob/main/docs/CANONICAL_BOOLEAN_OPERATORS_V1.md)
+bind in increasing order as `or` or `||`, `and` or `&&`, `xor` or `^^`, then
+equality and comparison. Prefix `not` and `!` bind most tightly. Both XOR
+spellings evaluate each side once, left first. Only `^^` also accepts two
+integers and produces their 64-bit bitwise XOR. Operator words in infix
+position remain available as callable names elsewhere. The pinned
+`removed-double-caret` fixture still fails at the unsupported ternary
+question mark, which is checked separately by byte offset.
+
 And and Or short-circuit left to right. Xor evaluates every operand and
 computes odd parity. These three names are reserved for reductions in
 this subset. Supply at least two scalar booleans or one bracketed pack of

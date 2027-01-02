@@ -81,7 +81,10 @@ static int replay(char *s) {
             if(!a.boolean || a.value!=op[5]-'0' || boolean!=b.boolean) return 0;
             v=b.value;
         } else if(a.boolean!=b.boolean) return 0;
-        else if(!boolean) {
+        else if(!strcmp(op,"xor")) {
+            if(boolean!=a.boolean) return 0;
+            v=a.value^b.value;
+        } else if(!boolean) {
             if(a.boolean || !arithmetic(op,a.value,b.value,&v)) return 0;
         } else if(!strcmp(op,"eq")) v=a.value==b.value;
         else if(!strcmp(op,"ne")) v=a.value!=b.value;

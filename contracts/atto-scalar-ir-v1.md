@@ -25,6 +25,7 @@ LEB128 encoding matches the complete, separate result file.
 | neg, pos | i64 | checked minus or identity |
 | add, sub, mul | i64, i64 | checked i64 |
 | div, rem | i64, i64 | quotient toward zero or signed remainder |
+| xor | two of the same type | bitwise XOR on i64 or eager exclusive disjunction on bool, preserving the operand type |
 | ashr | i64, i64 | sign-filling right shift, distance 0 through 63 |
 | lt, le, gt, ge | i64, i64 | bool |
 | eq, ne | two of the same type | bool |

@@ -12,7 +12,7 @@ typedef enum { PROGRAM, COMPILE, LIBRARY, SLEB, TRACE } Output;
 
 enum { FUNCTIONS=64, BINDINGS=64, MAX_ARRAY=64, EXTRA_CELLS=384,
        SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, CORE=sizeof(core_names)/sizeof(core_names[0])-1, MODULES=64, PARTS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
-typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE, BYTE_LITERAL, BYTE_LENGTH, BYTE_READ, BYTE_REF, ASHR, REGION_OP } Op;
+typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE, BYTE_LITERAL, BYTE_LENGTH, BYTE_READ, BYTE_REF, ASHR, REGION_OP, EXCLUSIVE_OR } Op;
 typedef enum { INFER, I64, BOOL, BYTES, REGION, BUFFER, SHARED_VIEW, EXCLUSIVE_VIEW } Type;
 // Region instructions have up to two signed scalar inputs, one descriptor
 // slot and (for a view) one destination descriptor. No guest pointers.
@@ -144,6 +144,11 @@ static void advance(Program *p) {
         t=next_token(p->src,&p->cursor,1);
     }
     if(t.kind<0) fail_at(p,t,t.kind);
+    if(t.kind=='^') {
+        if(p->cursor>=p->src.length || p->src.bytes[p->cursor]!='^') fail_at(p,t,-1);
+        t.kind=XOR_K;
+        t.end=++p->cursor;
+    }
     if(t.kind=='&' || t.kind=='|') {
         if(p->cursor>=p->src.length || p->src.bytes[p->cursor]!=t.kind) fail_at(p,t,-40);
         t.kind=t.kind=='&'?AND_K:OR_K;
@@ -280,7 +285,16 @@ static int lookup(Program *p,Function *f,Token t) {
     for(int i=f->count-1;i>=0;i--) if(!f->hidden[i] && same(p,t,f->names[i])) return i;
     return -1;
 }
+// The word spellings are contextual. Leave them available for callable
+// names and dotted members, and interpret them here only in infix position.
+static int infix_kind(Program *p,Token t) {
+    if(word(p,t,"and")) return AND_K;
+    if(word(p,t,"or")) return OR_K;
+    if(word(p,t,"xor")) return XOR_K;
+    return t.kind;
+}
 static void bind_slot(Program *p,Function *f,Token t,int init,int mode) {
+    if(infix_kind(p,t)!=t.kind || word(p,t,"not")) fail_at(p,t,-40);
     check_name(p,t,0);
     if(f->count>=SLOTS || f->count-f->extra>=BINDINGS) fail_at(p,t,-50);
     if(init<0 && lookup(p,f,t)>=0) fail_at(p,t,-51);
@@ -385,7 +399,7 @@ static int expression(Program *p,Function *f,int min,int depth) {
     Token t=p->tok;
     if(depth>DEPTH) fail_at(p,t,-50);
     int lhs;
-    if(t.kind=='!') {
+    if(t.kind=='!' || word(p,t,"not")) {
         advance(p);
         int arg=expression(p,f,30,depth+1);
         int zero=truth(p,t,0);
@@ -505,15 +519,33 @@ static int expression(Program *p,Function *f,int min,int depth) {
 infix:
     for(;;) {
         t=p->tok;
-        int power=(int)seed_infix_power(t.kind);
+        int kind=infix_kind(p,t);
+        int power=(int)seed_infix_power(kind);
         if(power<min) return lhs;
         advance(p);
+        if(kind==XOR_K && t.kind==1) {
+            // The word is Boolean-only, like Xor(a,b). The punctuation
+            // additionally admits two int operands after type resolution.
+            lhs=logical(p,f,t,XOR_K,lhs,power+1,depth+1);
+            continue;
+        }
+        t.kind=kind;
         if(t.kind==AND_K || t.kind==OR_K) {
             lhs=logical(p,f,t,t.kind,lhs,power+1,depth+1);
             continue;
         }
         int rhs=expression(p,f,power+1,depth+1);
-        lhs=node(p,(Expr){.op=t.kind==ASHR_K?ASHR:power<10?COMPARE:t.kind=='+'?ADD:t.kind=='-'?SUB:t.kind=='/'?QUOTIENT:MUL,.at=t,.left=lhs,.right=rhs});
+        Op op;
+        switch(kind) {
+        case XOR_K: op=EXCLUSIVE_OR; break;
+        case ASHR_K: op=ASHR; break;
+        case '+': op=ADD; break;
+        case '-': op=SUB; break;
+        case '*': op=MUL; break;
+        case '/': op=QUOTIENT; break;
+        default: op=COMPARE; break;
+        }
+        lhs=node(p,(Expr){.op=op,.at=t,.left=lhs,.right=rhs});
     }
 }
 
@@ -903,7 +935,7 @@ static void check_types(Program *p) {
                 case NEGATE: case POSITIVE:
                     if(n[e->left].type!=I64) fail_at(p,e->at,-58);
                     break;
-                case ADD: case SUB: case MUL: case QUOTIENT: case REMAINDER: case ASHR: case COMPARE:
+                case ADD: case SUB: case MUL: case QUOTIENT: case REMAINDER: case ASHR: case EXCLUSIVE_OR: case COMPARE:
                     if(e->op==COMPARE && e->value && n[e->left].type!=BOOL) fail_at(p,e->at,-58);
                     type=(int)seed_binary_type(e->op==REMAINDER?'/':e->at.kind,n[e->left].type,n[e->right].type);
                     break;
@@ -1024,6 +1056,7 @@ static int64_t eval_node(Program *p,int index,int64_t *slots,int depth) {
         default: fail_at(p,e->at,-58);
         }
     }
+    if(e->op==EXCLUSIVE_OR) return a^b;
     if(e->op==ASHR) {
         if(b<0 || b>=64) fail_at(p,e->at,-68);
         // Shift only unsigned nonnegative magnitudes, even for INT64_MIN.
@@ -1218,6 +1251,7 @@ static void lower_module(Program *p) {
             case ALTERNATE: emit(p,IF_ELSE,ARGS+e->slot,0,0); break;
             case CHOOSE: emit(p,IF_JOIN,dst,ref[e->left],ref[e->right]); break;
             case NEGATE: emit(p,MINUS,dst,-1,ref[e->left]); break;
+            case EXCLUSIVE_OR: emit(p,FOLD_XOR,dst,ref[e->left],ref[e->right]); break;
             case ASHR: emit(p,SHIFT_SIGNED,dst,ref[e->left],ref[e->right]); break;
             case QUOTIENT: case REMAINDER:
                 emit(p,e->op==QUOTIENT?DIVIDE:REMAIN,dst,ref[e->left],ref[e->right]);

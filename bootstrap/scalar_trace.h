@@ -16,6 +16,7 @@ static const char *scalar_opcode(const Expr *e) {
     case QUOTIENT: return "div";
     case REMAINDER: return "rem";
     case ASHR: return "ashr";
+    case EXCLUSIVE_OR: return "xor";
     case COMPARE:
         switch(e->at.kind) {
         case EQ_K: return "eq";

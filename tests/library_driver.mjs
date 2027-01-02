@@ -14,15 +14,19 @@ const second='pub fnc right(n:int):int {return n-inner.member();}';
 const imported='import module id from core.identity;';
 const common=`
 // pub fnc decoy(int n):int {return 0;}
+pub fnc bits(int a,int b):int {return a ^^ b;}
+pub fnc strict(bool a,int n):bool {return a ^^ (1/n eq 1);}
 pub fnc zero():int {return id.identity(0);}
 pub fnc invert(bool b):bool {return !b;}
 pub fnc pick(Array<byte> x, bool enabled, int i):int {
     return if enabled then x[i] else x.length fi;
 }
 `;
-const api=['atto_invert__b_b','atto_left__i_i','atto_pick__sbi_i','atto_right__i_i','atto_zero___i'];
+const api=['atto_bits__ii_i','atto_invert__b_b','atto_left__i_i','atto_pick__sbi_i','atto_right__i_i','atto_strict__bi_b','atto_zero___i'];
 const caller=`#include <stdint.h>
 #include <stddef.h>
+extern int64_t atto_bits__ii_i(int64_t,int64_t);
+extern int64_t atto_strict__bi_b(int64_t,int64_t);
 extern int64_t atto_left__i_i(int64_t);
 extern int64_t atto_right__i_i(int64_t);
 extern int64_t atto_zero___i(void);
@@ -34,6 +38,8 @@ int main(int argc,char **argv) {
     const uint8_t bytes[]={0,128,255};
     if (argc>1) {
         switch (argv[1][0]) {
+            case 'x': atto_strict__bi_b(0,0); break;
+            case 'y': atto_strict__bi_b(1,0); break;
             case 'b': atto_invert__b_b(2); break;
             case 'l': atto_pick__sbi_i(bytes,-1,0,0); break;
             case 'p': atto_pick__sbi_i(NULL,1,0,0); break;
@@ -41,6 +47,11 @@ int main(int argc,char **argv) {
         }
         return 1; // Every invalid probe must trap.
     }
+    const int64_t edges[]={INT64_MIN,INT64_MAX,-1,0,1,42,INT64_C(1)<<47};
+    for(int i=0;i<7;i++) for(int j=0;j<7;j++)
+        if(atto_bits__ii_i(edges[i],edges[j])!=(edges[i]^edges[j])) return 8;
+    for(int a=0;a<2;a++) for(int n=1;n<=2;n++)
+        if(atto_strict__bi_b(a,n)!=(a^(n==1))) return 9;
     const int64_t x=INT64_C(1)<<52;
     if (atto_left__i_i(x)!=x+7 || atto_right__i_i(x)!=x-3 || atto_zero___i()!=0) return 2;
     if (atto_invert__b_b(0)!=1 || atto_invert__b_b(1)!=0) return 3;
@@ -119,7 +130,7 @@ export function checkLibrary(driver,clang,dir) {
         for (const level of ['-O0','-O2']) {
             link(level,file('client.c'),file('api.ll'),file('lexer.ll'));
             assert.equal(execute().status,0);
-            for (const probe of ['bool','length','pointer','index']) assert.equal(execute([probe]).signal,'SIGILL',probe);
+            for (const probe of ['bool','length','pointer','index','x','y']) assert.equal(execute([probe]).signal,'SIGILL',probe);
         }
     }
     console.log('Native typed exports, reordered declarations, lexer, and runtime traps passed');

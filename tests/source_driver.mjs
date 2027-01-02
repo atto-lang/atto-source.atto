@@ -119,6 +119,17 @@ const water='import module w from "atto.std/stream_watermarks";';
 const mathHashCellGuest=readFileSync('contracts/core-math-hash-cell-v1/guest.atto','utf8')
  .replace(/^import module (math|hash|cell) from "\.\.\/\.\.\/library\/atto\.core\/\1\.atto";$/gm,(_,unitName)=>`import module ${unitName} from core.${unitName};`);
 const good = [
+    [unit('12 ^^ 10'),6n],[unit('-9223372036854775808 ^^ -1'),9223372036854775807n],
+    [unit('1^^2^^4'),7n],[unit('1 ^^ 2+1'),2n],
+    [unit('if true ^^ false then 1 else 0 fi'),1n],
+    [unit('if false && true ^^ true then 1 else 0 fi'),0n],
+    [unit('if true xor 1 eq 1 then 1 else 0 fi'),0n],
+    [unit('if false or true and not false then 1 else 0 fi'),1n],
+    [unit('if true or false and false then 1 else 0 fi'),1n],
+    [unit('if not false and false then 1 else 0 fi'),0n],
+    [unit('if (false and 1/0 eq 1) or true then 1 else 0 fi'),1n],
+    ['define module option {pub fnc or(int a,int b):int {return a+b;}}'+unit('option.or(40,2)'),42n],
+    ['fnc xor(int n):int {return n*2;}'+unit('xor(21)'),42n],
     [mathHashCellGuest,42n],
     ['pub fnc main():int {if true; do return 42; fi return 0;}',42n],
     [arena+unit('if a.arena_can_free(true,true,0,0,0,0,0) && !a.arena_can_free(true,true,0,1,0,0,0) then 42 else 0 fi'),42n,['--allocator-provider=bounded-arena']],
@@ -477,7 +488,7 @@ int main(int argc, char **argv) {
         }
     }
     console.log('Division and remainder probe passed at -O0 and -O2');
-    for(const cond of ['a eq 0 || 1/b eq 1','!(a neq 0 && 1/b neq 1)','Or(a eq 0,1/b eq 1)','!And(a neq 0,1/b neq 1)']) {
+    for(const cond of ['a eq 0 or 1/b eq 1','not (a neq 0 and 1/b neq 1)','a eq 0 || 1/b eq 1','!(a neq 0 && 1/b neq 1)','Or(a eq 0,1/b eq 1)','!And(a neq 0,1/b neq 1)']) {
         const logic=driverRun('--program','fnc test(int a,int b):int {return if '+cond+' then 1 else 0 fi;}'+unit('test(0,0)'));
         assert.equal(logic.status,0,logic.stderr.toString());
         writeFileSync(file,logic.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
@@ -645,7 +656,25 @@ for(const c of contracts.reject) for(const mode of ['--program','--sleb']) {
     assert(d.start>=0 && d.start<d.end && d.end<=bytes.length,c.path);
 }
 console.log('Profile-bound import denials',2*contracts.reject.length);
+// Preserve pinned source bytes while identifying the actual unsupported
+// operator in this historical fixture. The typed XOR itself is legal.
+const historical=contracts.scalar.find(c=>c.id==='removed-double-caret').source;
+for(const mode of ['--program','--compile','--sleb']) {
+    const r=driverRun(mode,historical);
+    assert.equal(r.status,1);
+    assert.equal(r.stdout.length,0);
+    const start=historical.indexOf('?');
+    assert.deepEqual(JSON.parse(r.stderr),{code:-1,start,end:start+1});
+}
 const bad=[
+    [unit('12 xor 10'),-58],[unit('false ^^ 1'),-58],[unit('1 ^^ true'),-58],
+    [unit('if false and 42 then 1 else 0 fi'),-58],
+    [unit('if true or 1 then 1 else 0 fi'),-58],
+    [unit('if true ^^ (1/0 eq 0) then 1 else 0 fi'),-60],
+    [unit('if false xor (1/0 eq 0) then 1 else 0 fi'),-60],
+    [unit('if 1 XOR 1 then 1 else 0 fi'),-40],
+    [unit('not 1'),-58],[unit('1 ^ 1'),-1],
+    ...['and','or','xor'].map(word=>[locals('val '+word+'=1;return 2;'),-40]),
     [unit('0 ashr -1'),-68],[unit('1 ashr 64'),-68],[unit('1 ashr 9223372036854775807'),-68],
     [unit('true ashr 0'),-58],[unit('0 ashr false'),-58],
     [unit('9223372036854775808'),-52],[unit('-9223372036854775809'),-52],

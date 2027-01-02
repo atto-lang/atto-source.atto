@@ -16,6 +16,10 @@ fnc scan_finish(Array<byte> source, int start, int stop, int kind): int {
         return scan_packet(start,stop,seed_program_word(word));
     }
     val look=if stop<source.length then source[stop] else -1 fi;
+    if kind eq 94 {
+        if look neq 94 {return -scan_packet(start,stop,1);}
+        return scan_packet(start,stop+1,158);
+    }
     if kind eq 38 || kind eq 124 {
         if look neq kind {return -scan_packet(start,stop,40);}
         return scan_packet(start,stop+1,if kind eq 38 then 156 else 157 fi);

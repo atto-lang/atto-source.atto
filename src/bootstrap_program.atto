@@ -2,6 +2,7 @@
 pub fnc seed_infix_power(int kind): int {
     if kind eq 156 then return 3; fi
     if kind eq 157 then return 2; fi
+    if kind eq 158 then return 4; fi // ^^ and xor
     if kind eq 159 then return 8; fi // ashr, between ordering and addition
     if kind eq 60 then return 6; fi
     if kind eq 62 then return 6; fi
@@ -45,6 +46,7 @@ fnc program_delimiter(int b): int {
     if b eq 64 then return 1; fi
     if b eq 91 then return 1; fi
     if b eq 93 then return 1; fi
+    if b eq 94 then return 1; fi
     if b eq 124 then return 1; fi
     return 0;
 }
@@ -113,6 +115,7 @@ pub fnc seed_binary_type(int kind, int lhs, int rhs): int {
     if lhs neq rhs then return -58; fi
     if lhs < 1 then return -58; fi
     if lhs > 2 then return -58; fi
+    if kind eq 158 then return lhs; fi // homogeneous ^^ preserves the type
     if kind eq 147 then return 2; fi
     if kind eq 148 then return 2; fi
     if lhs neq 1 then return -58; fi

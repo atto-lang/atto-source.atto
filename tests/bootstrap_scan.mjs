@@ -6,7 +6,7 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 
 const packed=(a,b,k)=>(a*65537+b)*256+k;
-const words='pub fnc main int return const let val mut as set bool true false if then else fi ifnot eq neq <= >= unless while break continue do && ||'.split(' ');
+const words='pub fnc main int return const let val mut as set bool true false if then else fi ifnot eq neq <= >= unless while break continue do && || ^^'.split(' ');
 const kinds=new Map(words.map((w,i)=>[w,128+i]));
 kinds.set('==',147);
 kinds.set('!=',148);
@@ -14,7 +14,7 @@ kinds.set('ashr',159);
 
 // Independent reference for legal ASCII input in the bootstrap profile.
 function expected(source) {
-    const re=/[ \t\r\n]+|\/\/[^\n]*|[A-Za-z_]\w*|[0-9]+|&&|\|\||[<>=!]=|[!()*,+./:;<=>@[\]{}-]/y;
+    const re=/[ \t\r\n]+|\/\/[^\n]*|[A-Za-z_]\w*|[0-9]+|&&|\|\||\^\^|[<>=!]=|[!()*,+./:;<=>@[\]{}-]/y;
     const result=[];
     let i=0;
     while(i<source.length) {
@@ -62,7 +62,7 @@ export function checkScan(driver,clang,dir) {
     const probes=[
         [' // test\r\nif',0,packed(10,12,142)],['abc-1',3,packed(3,4,45)],
         ['x9//',0,packed(0,2,1)],['x9//',2,packed(4,4,3)],['&&',0,packed(0,2,156)],
-        ['12a',0,-packed(2,3,4)],[' & ',0,-packed(1,2,40)],['|',0,-packed(0,1,40)],
+        ['a^^b',1,packed(1,3,158)],['^',0,-packed(0,1,1)],['12a',0,-packed(2,3,4)],[' & ',0,-packed(1,2,40)],['|',0,-packed(0,1,40)],
         [Buffer.from([255]),0,-packed(0,1,1)],['a\0',0,-packed(1,2,1)],
         ['a',-1,-2],['a',2,-2],['',0,packed(0,0,3)]
     ];
