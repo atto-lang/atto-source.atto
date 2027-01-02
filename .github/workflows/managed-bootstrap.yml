@@ -1,0 +1,59 @@
+name: Managed scalar bootstrap
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tests/managed_bootstrap.mjs'
+      - 'tests/fixtures/bootstrap-contracts.json'
+      - '.github/workflows/managed-bootstrap.yml'
+permissions:
+  contents: read
+jobs:
+  scalar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: java/jvm
+            repository: atto-source.java
+            revision: f66b6eef3b715c66455916176c2c6fcc3824e7d6
+            tree: 32b1482001c72be6ece6683b8b8854a998fd2996
+          - profile: graal/truffle
+            repository: atto-source.graal
+            revision: 0a4d383d97ac755dc80f0f3b7c254a41815b4076
+            tree: 6405264d9263a996cb07a580d80476941f2d264f
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify pinned public compiler inputs
+        env:
+          REPOSITORY: ${{ matrix.repository }}
+          REVISION: ${{ matrix.revision }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+        run: |
+          set -euo pipefail
+          git init -q compiler
+          git -C compiler fetch --no-tags --depth=1 "https://github.com/atto-lang/$REPOSITORY.git" "$REVISION"
+          git -C compiler checkout --quiet --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = "$REVISION"
+          test "$(git -C compiler rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          echo "$REPOSITORY $REVISION $EXPECTED_TREE"
+      - uses: graalvm/setup-graalvm@27b360dbb857524eaf0b4c4cef364d38e5b4f173
+        with:
+          version: '25.3'
+          java-version: '25'
+          distribution: 'graalvm'
+      - name: Build clean compiler and native thread library
+        working-directory: compiler
+        run: |
+          set -euo pipefail
+          java -version
+          mvn -B -ntp -Dmaven.test.skip=true clean compile org.apache.maven.plugins:maven-dependency-plugin:3.7.0:build-classpath -Dmdep.outputFile=target/classpath.txt
+          sh scripts/build-native-thread.sh
+          test -s target/native/liboresthread.so
+          git diff --exit-code
+      - name: Verify scalar guest exits and execution path
+        run: node tests/managed_bootstrap.mjs "${{ matrix.profile }}" compiler
