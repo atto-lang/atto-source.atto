@@ -160,7 +160,7 @@ pub fnc main(): int {
     [locals('let Array<int> a=[1,2,3]; set a[1]=a[0]+a[2]; return a[1];'),4n],
     [locals('let a=[true,false]; set a[1]=true; return if And(a) then 42 else 1 fi;'),42n],
     [locals('val a=[1,2,3]; return a[a[0]];'),2n],
-    [locals('let i=0; let s=0; while i<4 {let a=[i,2]; set a[1]=a[1]+i; set s=s+a[1]; set i=i+1;} return s;'),14n],
+    [locals('let i=0; let s=0; while i<4 {let a=[i,2]; set a[1]=a[1]+i; set s <- s+a[1]; set i <- i+1;} return s;'),14n],
     [locals('let a=[42]; if false {set a[-1]=0;} return a[0];'),42n],
     [locals('let a=[2,3]; if true {let a=[a[1]]; set a[0]=9;} return a[0];'),2n],
     [unit('f(5)')+'fnc f(int n):int {let a=[n,1]; if n eq 0 {return 0;} let x=f(n-1); return x+a[0];}',15n],
@@ -207,28 +207,28 @@ pub fnc main(): int {
     [locals('if false {return 1;} else {return 42;}'),42n],
     [locals('if true do ifnot false {return 42;} else {return 1;} else return 0; fi'),42n],
     [locals('while true {while true {return 42;}} return 9223372036854775807+1;'),42n],
-    [locals('let x=0; while true {set x=x+1; if x eq 4096 {return x;} continue;} return 0;'),4096n],
+    [locals('let x=0; while true {set x <- x+1; if x eq 4096 {return x;} continue;} return 0;'),4096n],
     [locals('if false {return 9223372036854775807+1;} return 7;'),7n],
     [unit('pick(4)+pick(5)')+'fnc pick(int x): int {if x>0 {return x; let y=9223372036854775807+1;} return 0;}',9n],
     [unit('if ok(0) then 42 else 0 fi')+'fnc ok(int x): bool {unless x eq 0 do return false; else return true; fi}',42n],
-    [locals('let x=0; let y=0; while x<6 {set x=x+1; set y=y+x;} return y;'),21n],
-    [locals('let x=0; while x<5 {set x=x+1; set x=x+1;} return x;'),6n],
-    [locals('let i=0; let s=0; while i<3 {let j=0; while j<4 {set j=j+1; if j eq 2 do continue; fi if j eq 4 {break;} set s=s+j;} set i=i+1;} return s;'),12n],
-    [locals('let x=0; while true {set x=x+1; if x eq 42 do break; fi continue; set x=1;} return x;'),42n],
-    [locals('let x=5; ifnot false {let x=x+1; set x=x+1;} else {set x=1;} return x;'),5n],
-    [locals('let x=0; unless true do set x=5; else set x=7; fi return x;'),7n],
-    [locals('let x=0; while x<4096 {set x=x+1; continue;} return x;'),4096n],
-    [locals('let x=0; while true {break; set x=9223372036854775807+1;} return x;'),0n],
-    [locals('let x=0; while x<3 {const old=x; set x=x+1; if old eq 1 {continue;}} return x;'),3n],
-    [locals('let x=0; while x<2 {let y=0; while true {set y=y+1; break;} set x=x+y;} return x;'),2n],
-    [locals('let x=0; if true {set x=42;} else {set x=9223372036854775807+1;} return x;'),42n],
-    [locals('let x=0; while x < 42 { set x=x+1; } return x;'),42n],
-    [locals('let x=7; while false { set x=9223372036854775807+1; } return x;'),7n],
-    [locals('let x=1; const old=x; while x<4 {set x=x+1;} while x>2 {set x=x-1;} return old+x;'),3n],
-    [locals('let b=true; while b {set b=false;} return if b then 0 else 42 fi;'),42n],
-    [locals('let x=0; while if x<4 then true else false fi {set x=if x<2 then x+2 else x+1 fi;} return x;'),4n],
-    [locals('let x=0; while x<4096 {set x=x+1;} return x;'),4096n],
-    [locals('let x=0; while x<10 {set x=step(x);} return x;')+'fnc step(int i):int{return i+2;}',10n],
+    [locals('let x=0; let y=0; while x<6 {set x <- x+1; set y <- y+x;} return y;'),21n],
+    [locals('let x=0; while x<5 {set x <- x+1; set x <- x+1;} return x;'),6n],
+    [locals('let i=0; let s=0; while i<3 {let j=0; while j<4 {set j <- j+1; if j eq 2 do continue; fi if j eq 4 {break;} set s <- s+j;} set i <- i+1;} return s;'),12n],
+    [locals('let x=0; while true {set x <- x+1; if x eq 42 do break; fi continue; set x <- 1;} return x;'),42n],
+    [locals('let x=5; ifnot false {let x=x+1; set x <- x+1;} else {set x <- 1;} return x;'),5n],
+    [locals('let x=0; unless true do set x <- 5; else set x <- 7; fi return x;'),7n],
+    [locals('let x=0; while x<4096 {set x <- x+1; continue;} return x;'),4096n],
+    [locals('let x=0; while true {break; set x <- 9223372036854775807+1;} return x;'),0n],
+    [locals('let x=0; while x<3 {const old=x; set x <- x+1; if old eq 1 {continue;}} return x;'),3n],
+    [locals('let x=0; while x<2 {let y=0; while true {set y <- y+1; break;} set x <- x+y;} return x;'),2n],
+    [locals('let x=0; if true {set x <- 42;} else {set x <- 9223372036854775807+1;} return x;'),42n],
+    [locals('let x=0; while x < 42 { set x <- x+1; } return x;'),42n],
+    [locals('let x=7; while false { set x <- 9223372036854775807+1; } return x;'),7n],
+    [locals('let x=1; const old=x; while x<4 {set x <- x+1;} while x>2 {set x <- x-1;} return old+x;'),3n],
+    [locals('let b=true; while b {set b <- false;} return if b then 0 else 42 fi;'),42n],
+    [locals('let x=0; while if x<4 then true else false fi {set x <- if x<2 then x+2 else x+1 fi;} return x;'),4n],
+    [locals('let x=0; while x<4096 {set x <- x+1;} return x;'),4096n],
+    [locals('let x=0; while x<10 {set x <- step(x);} return x;')+'fnc step(int i):int{return i+2;}',10n],
     [unit('if 2+3*4 eq 14 then 42 else 0 fi'),42n],
     [unit('if -1 < 0 then if 5 >= 5 then 7 else 3 fi else 99 fi'),7n],
     [unit('if false then 1 else ifnot 3 > 4 then 8 else 9 fi fi'),8n],
@@ -237,16 +237,16 @@ pub fnc main(): int {
     [unit('if 1 == 2 then boom(9223372036854775807) else 42 fi')+
         'fnc boom(int a): int {return a+1;}',42n],
     [unit('if true neq false then 5 else 11 fi'),5n],
-    [locals('let bool b=false; set b=3>1; return if b then 7 else 4 fi;'),7n],
+    [locals('let bool b=false; set b <- 3>1; return if b then 7 else 4 fi;'),7n],
     [locals('const ok:bool=less(1,2); return choose(ok);')+
         'fnc less(int x,int y): bool {return x<y;} fnc choose(bool b): int {return if b then 42 else 0 fi;}',42n],
     [unit('if if false then false else true fi then 4 else 7 fi'),4n],
     [unit('1 + (if 2 eq 2 then 3 else 4 fi) * 5'),16n],
     [unit('if false then -9223372036854775808-1 else 0 fi'),0n],
-    [locals('let x=10; const old=x; set x=x+2; let x=x*2; return x+old;'),34n],
+    [locals('let x=10; const old=x; set x <- x+2; let x=x*2; return x+old;'),34n],
     [locals('@a=5; @ mut b=6; @mut c=7; return a+b+c;'),18n],
     [locals('int a=3; val b:int=4; const mut c as int=5; return a*b+c;'),17n],
-    [locals('let mut int x=2; set x=x*x; return x;'),4n],
+    [locals('let mut int x=2; set x <- x*x; return x;'),4n],
     [locals('val mut n=42; return n;'),42n],
     [locals('let x=sub(8,3); let x=sub(x,1); return x;')+fn,4n],
     [readFileSync('tests/fixtures/calculate.atto'),42n],
@@ -343,7 +343,7 @@ int main(int argc, char **argv) {
         assert.equal(spawnSync(exe,['0',max],{timeout:5000}).signal,'SIGILL');
     }
     console.log('Conditional runtime probe passed at -O0 and -O2');
-    const loop=driverRun('--program','fnc count(int a,int b): int {let x=a; while x<b {set x=x+1;} return x;}'+unit('count(1,2)'));
+    const loop=driverRun('--program','fnc count(int a,int b): int {let x=a; while x<b {set x <- x+1;} return x;}'+unit('count(1,2)'));
     assert.equal(loop.status,0,loop.stderr.toString());
     const wrapper=readFileSync(file,'utf8').split('define i64 @probe(')[1];
     writeFileSync(file,loop.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
@@ -362,14 +362,14 @@ int main(int argc, char **argv) {
     const nested=driverRun('--program',`fnc walk(int a,int b): int {
         let i=0; let sum=0;
         while i<a {
-            set i=i+1;
+            set i <- i+1;
             if i eq 2 do continue; fi
             let j=0;
             while j<b {
-                set j=j+1;
+                set j <- j+1;
                 if j eq 2 {continue;}
                 if j>4 {break;}
-                set sum=sum+i*j;
+                set sum <- sum+i*j;
             }
         }
         return sum;
@@ -394,10 +394,10 @@ int main(int argc, char **argv) {
     const early=driverRun('--program',`fnc search(int a,int b): int {
         let i=0;
         while i<a {
-            set i=i+1;
+            set i <- i+1;
             let j=0;
             while j<b {
-                set j=j+1;
+                set j <- j+1;
                 if j eq i {return i*100+j; }
             }
         }
@@ -639,7 +639,7 @@ const bad=[
     [locals('val a=[1]; set a[0]=2; return 0;'),-57],
     [locals('let a=[1,true]; return 0;'),-58],
     [locals('let a=[1]; return a;'),-58],
-    [locals('let a=[1]; set a=1; return 1;'),-58],
+    [locals('let a=[1]; set a <- 1; return 1;'),-58],
     [locals('let a=[1]; return if And(a) then 1 else 0 fi;'),-58],
     [locals('let Array<bool> a=[1]; return 0;'),-58],
     [locals('let a=[]; return 0;'),-58],
@@ -673,18 +673,18 @@ const bad=[
     [locals('break; return 1;'),-59],[locals('if true do continue; fi return 0;'),-59],
     [locals('while true {continue;} return 0;'),-50],
     [locals('while false {let x=1;} return x;'),-53],
-    [locals('let x=1; if false {set x=false;} return x;'),-58],
+    [locals('let x=1; if false {set x <- false;} return x;'),-58],
     [locals('if true {const a=3;} else {const b=a;} return 0;'),-53],
-    [locals('while true {break; set missing=0;} return 0;'),-57],
+    [locals('while true {break; set missing <- 0;} return 0;'),-57],
     [locals('if 3 { } return 0;'),-58],
     [locals('while false {'.repeat(33)+'}'.repeat(33)+'return 1;'),-50],
-    [locals('let x=0; while x<4097 {set x=x+1;} return x;'),-50],
-    [locals('let x=0; while true {set x=x;} return x;'),-50],
-    [locals('let x=0; while x {set x=1;} return x;'),-58],
-    [locals('let x=0; while false {set x=true;} return x;'),-58],
-    [locals('val x=0; while false {set x=1;} return x;'),-57],
-    [locals('let x=0; while true {set x=1;set x=2;} return x;'),-50],
-    [locals('let x=9223372036854775807; while true {set x=x+1;} return x;'),-52],
+    [locals('let x=0; while x<4097 {set x <- x+1;} return x;'),-50],
+    [locals('let x=0; while true {set x <- x;} return x;'),-50],
+    [locals('let x=0; while x {set x <- 1;} return x;'),-58],
+    [locals('let x=0; while false {set x <- true;} return x;'),-58],
+    [locals('val x=0; while false {set x <- 1;} return x;'),-57],
+    [locals('let x=0; while true {set x <- 1;set x <- 2;} return x;'),-50],
+    [locals('let x=9223372036854775807; while true {set x <- x+1;} return x;'),-52],
     [unit('if 1 then 2 else 3 fi'),-58],
     [unit('if true then 2 else false fi'),-58],
     [unit('if true then 2 else missing() fi'),-53],
@@ -698,14 +698,19 @@ const bad=[
     [unit('+true'),-58],[unit('false'),-58],
     [unit('1')+'fnc unused(): bool {return 3;}',-58],
     [unit('f(1)')+'fnc f(bool flag):int {return 0;}',-58],
-    [locals('let b=true; set b=0; return 4;'),-58],
-    ...['const','const mut','val','@','@mut','int'].map(k=>[locals(k+' x=1; set x=2; return x;'),-57]),
-    [locals('set missing=3; return 0;'),-57],
+    [locals('let b=true; set b <- 0; return 4;'),-58],
+    ...['const','const mut','val','@','@mut','int'].map(k=>[locals(k+' x=1; set x <- 2; return x;'),-57]),
+    [locals('set missing <- 3; return 0;'),-57],
+    [locals('let x=1; set x=2; return x;'),-40],
+    [locals('let x=1; set x = 2; return x;'),-40],
+    [locals('let x=1; set x < -2; return x;'),-40],
+    [locals('let x=1; while false {x=x+1;} return x;'),-40],
+    ['fnc unused(): int {let x=1; set x=2; return x;}'+unit('0'),-40],
     [locals('let x=1; x=2; return x;'),-40],
     [locals('val x=1; let x=2; return x;'),-51],
     [locals('let x=1; const x=2; return x;'),-51],
     [locals('let x=x+1; return x;'),-53],
-    [locals('let x=1; set x=9223372036854775807+1; return 0;'),-52],
+    [locals('let x=1; set x <- 9223372036854775807+1; return 0;'),-52],
     [locals('const x: bool=1; return x;'),-58],
     [locals('let x=1; '+'let x=x+1; '.repeat(64)+'return x;'),-50],
     [unit('9223372036854775808'),-52],[unit('9223372036854775807+1'),-52],

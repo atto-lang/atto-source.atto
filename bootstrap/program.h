@@ -559,6 +559,9 @@ static void local_statement(Program *p, Function *f) {
         node(p,(Expr){.op=PUT,.at=name,.slot=old,.left=index,.right=value});
         return;
     }
+    // Scalar replacement requires a contiguous left arrow. Indexed writes
+    // use their own grammar above and declarations still use '='.
+    if(kw==SET && p->tok.kind!='<') fail_at(p,p->tok,-40);
     assignment(p,kw==SET);
     if(shape) {
         construct(p,f,shape,name,mode);

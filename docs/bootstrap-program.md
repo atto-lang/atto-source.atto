@@ -72,8 +72,8 @@ redundant_mut warning pointing to mut. This profile has no mutable interior
 for integers.
 
 A second let in the same scope shadows a let. The initializer reads the old
-environment. Explicit set x = expr replaces a let, while bare assignment
-is rejected. Mixed qualifier collisions are conservatively rejected.
+environment. Use `set x <- expr` to replace a let. Both `set x = expr` and bare
+assignment are rejected. Mixed qualifier collisions are conservatively rejected.
 Parameters are fixed. Each declaration consumes a slot. A set reuses the existing slot. Code -57 denotes replacement of a fixed or missing name. An
 earlier initializer still executes if its result is subsequently shadowed.
 The profile does not implement set! or reference types.
@@ -117,10 +117,10 @@ pub fnc main(): int {
     let i = 0;
     let sum = 0;
     while i < 10 {
-        set i = i + 1;
+        set i <- i + 1;
         if i eq 2 do continue; fi
         if i > 5 { break; }
-        set sum = sum + i;
+        set sum <- sum + i;
     }
     return sum;
 }
@@ -148,7 +148,7 @@ fnc find(int limit): int {
     let i=0;
     while i<limit {
         if i eq 3 {return i;}
-        set i=i+1;
+        set i <- i+1;
     }
     return -1;
 }
