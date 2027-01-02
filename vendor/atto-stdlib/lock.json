@@ -54,6 +54,18 @@
       "output": "stdlib/core/u32_endian.atto",
       "source_sha256": "68c318400ae3d94689ae81d0fd6bf0e29f54990def2ddd859732a2fd9825090c",
       "output_sha256": "68c318400ae3d94689ae81d0fd6bf0e29f54990def2ddd859732a2fd9825090c"
+    },
+    {
+      "source": "stdlib/alloc/perf_trace_buffer.atto",
+      "output": "stdlib/alloc/perf_trace_buffer.atto",
+      "source_sha256": "c6c045385a122b6d4906f7280224f2b4dccd283b428bd6ae91a4c9d75cab626a",
+      "output_sha256": "c6c045385a122b6d4906f7280224f2b4dccd283b428bd6ae91a4c9d75cab626a"
+    },
+    {
+      "source": "stdlib/std/perf.atto",
+      "output": "stdlib/perf.atto",
+      "source_sha256": "0de4f716d1e473729366997a2e54dacbc67f19b489529f71b755cd955ad693ce",
+      "output_sha256": "0de4f716d1e473729366997a2e54dacbc67f19b489529f71b755cd955ad693ce"
     }
   ]
 }
