@@ -1,8 +1,8 @@
 {
   "pins": {
-    "atto-spec": "a37ca67490aa21c9ea5ccad0811dcfed49fb30c8",
-    "atto-common-source": "62e56dff9f4d93e5fc30b145763f19939f8624b7",
-    "atto-platform-conformance": "6b01dac72960acd2431a21ccf738a595c20fff77"
+    "atto-spec": "78a25ce3a491718d5d0f1944e80ddce7e9635905",
+    "atto-common-source": "b27e3e7c5fc62252e631f164234eb94dd40870e5",
+    "atto-platform-conformance": "1de09c07496507100f779627c2500868129d800e"
   },
   "scalar": [
     {
@@ -113,17 +113,17 @@
       "id": "type-first-reassignment",
       "kind": "negative",
       "path": "contracts/atto-scalar-v1/negative/type-first-reassignment.atto",
-      "git_blob_sha1": "b118f53e68565dcb9e6acd58deb8ee47dca67606",
+      "git_blob_sha1": "b3fd88c54a84b7b24383f08e44acbb26b54af312",
       "diagnostic_family": "immutable-binding",
-      "source": "pub fnc main(): int { int x = 7; x = 8; return x; }\n"
+      "source": "pub fnc main(): int { int x = 7; set x <- 8; return x; }\n"
     },
     {
       "id": "typed-const-reassignment",
       "kind": "negative",
       "path": "contracts/atto-scalar-v1/negative/typed-const-reassignment.atto",
-      "git_blob_sha1": "784ebd47a50211e6f00cb732cc74319ed1e58fac",
+      "git_blob_sha1": "c2260a4afa1788fccd1717597522d239c16f4e64",
       "diagnostic_family": "immutable-binding",
-      "source": "pub fnc main(): int { const int x = 7; x = 8; return x; }\n"
+      "source": "pub fnc main(): int { const int x = 7; set x <- 8; return x; }\n"
     },
     {
       "id": "eager-unused-overflow",
@@ -166,22 +166,26 @@
     {
       "path": "fixtures/atto-library-profiles/v1/reject-alloc-to-std.atto",
       "source": "// MUST reject in Alloc-only, even if the hosted module is unused.\nimport module files from \"atto.std/fs\";\npub fnc probe(int x): int { return x; }\n",
-      "code": -64
+      "code": -64,
+      "git_blob_sha1": "0d9df0bf32a8ecd294b0107975088e92ab6a4a7c"
     },
     {
       "path": "fixtures/atto-library-profiles/v1/reject-core-to-alloc.atto",
       "source": "// MUST reject in Core-only without an allocator provider.\nimport module buffer from \"atto.alloc/int_buffer\";\npub fnc probe(int x): int { return x; }\n",
-      "code": -63
+      "code": -63,
+      "git_blob_sha1": "18422350e4166794b6628244a502522cd3deacc1"
     },
     {
       "path": "fixtures/atto-library-profiles/v1/reject-core-to-std.atto",
       "source": "// MUST reject when linked with the Core-only profile, including transitive imports.\nimport module files from \"atto.std/fs\";\npub fnc probe(int x): int { return x; }\n",
-      "code": -64
+      "code": -64,
+      "git_blob_sha1": "359b3b1fb4efa8465e7644aa4a2ff48152b761b9"
     },
     {
       "path": "fixtures/atto-library-profiles/v1/reject-std-to-actor.atto",
       "source": "// MUST reject implicit actor executor in Std without actor profile.\nimport module runtime_actors from \"atto.runtime.actor\";\npub fnc probe(int x): int { return x; }\n",
-      "code": -66
+      "code": -66,
+      "git_blob_sha1": "9a3bb1704e658a6d19b747ebaeda734a2f48571a"
     }
   ]
 }

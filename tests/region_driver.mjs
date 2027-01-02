@@ -14,6 +14,9 @@ const buffer=body=>std+main('val b=bytes.ByteBuffer.allocate(8);'+body);
 const views='const a=b.view(1,4); const c=b.view(3,8);';
 const exclusive='val w=b.view_mut(2,5);';
 export const regionCases=[
+    [alloc+main("const mut r=bytes.allocate_zeroed(1); r.write_byte(0,42); return r.read_byte(0);"),42n,provider],
+    [region('r.write_byte(0,42); return r.byte_at(0);'),42n,['--profile=alloc',...provider]],
+    [region('r.write_byte(0,42); return r.byte_at(0);'),42n,[...provider,'--profile=alloc']],
     [region('return r.length()+r.byte_len()+r.read_byte(8);'),18n,provider],
     [region('r.write_byte(7,255); r.write_byte(8,128); r.resize(8); r.resize(9); return r.byte_at(7)+r.byte_at(8);'),255n,provider],
     [region('r.write_byte(1,17); r.resize(1); r.resize(7); return r.byte_at(1);'),0n,provider],
@@ -30,6 +33,12 @@ export const regionCases=[
     [buffer(exclusive+'if w.set_byte(3,42) {return 0;} return w.length();'),3n,hosted]
 ];
 const denials=[
+    [alloc+main("const mut r=bytes.empty(); set r <- 1; return 0;"),-57],
+    [region("set r <- 1; return 0;"),-57],
+    [region('return 0;'),-63,['--profile=alloc']],
+    [region('return 0;'),-63,['--profile=core',...provider]],
+    [buffer('return 0;'),-64,['--profile=alloc',...provider]],
+    [region('return 0;'),-62,['--profile=alloc','--profile=std',...provider]],
     [region('return 0;'),-63,[]],[buffer('return 0;'),-64,provider],
     [buffer('return 0;'),-63,['--profile=std']],
     [alloc+main('val r=bytes.allocate_zeroed(-1); return 0;'),-69],

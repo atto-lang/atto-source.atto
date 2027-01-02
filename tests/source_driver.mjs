@@ -623,14 +623,35 @@ for(const [profile,src,code] of [
     assert.equal(result.stdout.length,0);
     assert.equal(JSON.parse(result.stderr).code,code);
 }
+// Test each upstream rejection at the boundary it names. An unused import
+// must be diagnosed before the missing main, in both output modes.
+const profiles={
+    'reject-alloc-to-std.atto':['--profile=alloc','--allocator-provider=bounded-arena'],
+    'reject-core-to-alloc.atto':['--profile=core'],
+    'reject-core-to-std.atto':['--profile=core'],
+    'reject-std-to-actor.atto':['--profile=std']
+};
+assert.deepEqual(contracts.reject.map(c=>c.path.split('/').pop()).sort(),Object.keys(profiles).sort());
+for(const c of contracts.reject) for(const mode of ['--program','--sleb']) {
+    const bytes=Buffer.from(c.source);
+    assert.equal(createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex'),c.git_blob_sha1);
+    const p=driverRun(mode,bytes,profiles[c.path.split('/').pop()]);
+    assert.equal(p.status,1,c.path);
+    assert.equal(p.stdout.length,0);
+    const d=JSON.parse(p.stderr);
+    assert.equal(d.code,c.code,c.path);
+    assert(d.start>=0 && d.start<d.end && d.end<=bytes.length,c.path);
+}
+console.log('Profile-bound import denials',2*contracts.reject.length);
 const bad=[
     [unit('0 ashr -1'),-68],[unit('1 ashr 64'),-68],[unit('1 ashr 9223372036854775807'),-68],
     [unit('true ashr 0'),-58],[unit('0 ashr false'),-58],
     [unit('9223372036854775808'),-52],[unit('-9223372036854775809'),-52],
     ['pub fnc main():int {if true; then return 42; fi return 0;}',-40],
     [arena+unit("1"),-63],[water+unit("1"),-64],
-    ...contracts.reject.map(c=>[c.source,c.code]),
-    ...contracts.scalar.filter(c=>c.kind==='negative').map(c=>[c.source,c.id.includes('overflow')?-52:c.id.includes('reassignment')?-40:-1]),
+    [locals('int x=7; x=8; return x;'),-40],
+    [locals('const int x=7; x=8; return x;'),-40],
+    ...contracts.scalar.filter(c=>c.kind==='negative').map(c=>[c.source,c.id.includes('overflow')?-52:c.diagnostic_family==='immutable-binding'?-57:-1]),
     [sizes+unit('clamp_int(0,1,2)'),-53],
     [sizes+unit('sizes.byte_u8_valid(1)'),-53],
     [sizes+sizes+unit('1'),-51],

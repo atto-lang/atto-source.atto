@@ -317,12 +317,15 @@ callable through the alias. The combined input and selected units must
 fit the 65536-byte scanner budget. The driver accepts both return annotation
 spellings, both scalar parameter orders, while/do/done and set with <-.
 
-After --program or --sleb, --profile=core is the default and --profile=std
-selects the hosted admission boundary. The hosted profile admits
+After --program or --sleb, --profile=core admits only core imports even
+when a provider is configured. --profile=alloc requires the bounded-arena
+provider and admits core and alloc imports. Without a profile flag, a
+provider selects freestanding alloc, otherwise the default is core.
+--profile=std selects the hosted admission boundary. The hosted profile admits
 `atto.std/stream_watermarks`. The explicit
 `--allocator-provider=bounded-arena` selection admits the pure lifecycle
 checks in `atto.alloc/arena_lifecycle` and a bounded byte arena under
-either profile. Import checks run even for unused units.
+alloc or std. Import checks run even for unused units.
 
 ### Byte storage in the bootstrap profile
 
@@ -378,9 +381,9 @@ a hosted buffer. The raw region remains freestanding.
 
 The pinned inputs in tests/fixtures/bootstrap-contracts.json compare
 current common-source scalar programs and core source bytes against the
-driver. Four platform rejection fixtures check unavailable imports. The
-alloc-to-std case exercises the freestanding boundary only. No standalone
-alloc profile is exposed. These checks do not certify actual allocator,
+driver. Four platform rejection fixtures check unavailable imports. Each
+case runs with its named profile, including the explicit provider in the
+alloc-to-std case. These checks do not certify actual allocator,
 hosted, actor or bare-metal execution. The older core-alloc-std-v1 package
 fixtures are not rewritten or credited as passing.
 
