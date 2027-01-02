@@ -1,3 +1,4 @@
+import {checkScalarIR} from './scalar_ir.mjs';
 import {regionCases,checkRegions} from './region_driver.mjs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -572,6 +573,7 @@ for(const [source,want] of [...samples,...errors]) {
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
 try {
     checkRegions(driverRun,clang,work);
+    checkScalarIR(driverRun,clang,work,unit,signedLeb);
     for (const [input,v,flags] of good) {
         const p=driverRun('--program',input,flags);
         assert.equal(p.status,0,String(input)+': '+p.stderr);
