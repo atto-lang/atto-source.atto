@@ -37,12 +37,16 @@ pub fnc scan_next(Array<byte> source, int offset): int {
     let i=offset;
     let pending=0;
     let comment=false;
+    let utf=0;
     // Preserve token state across windows below the per-loop work limit.
     while i<=size {
         val stop=if size-i>=1024 then i+1024 else size+1 fi;
         while i<stop {
             val b=if i<size then source[i] else -1 fi;
+            if comment && b eq -1 && utf neq 0 {return -scan_packet(i,i,1);}
             if comment && b neq -1 {
+                set utf <- seed_comment_step(utf,b);
+                if utf<0 {return -scan_packet(i,i+1,1);}
                 if b eq 10 {set comment <- false;}
                 set start <- i+1;
             } else {

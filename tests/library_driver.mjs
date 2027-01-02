@@ -64,6 +64,12 @@ export function checkLibrary(driver,clang,dir) {
         return r.stdout;
     };
     const denied=[
+        ...['actor','module','loop','return','define'].map(word=>
+            ['--library','pub fnc '+word+'():int {return 42;}',-40]),
+        ['--library','pub fnc f(int actor):int {return actor;}',-40],
+        ['--library','pub fnc f():int {val done=1; return done;}',-40],
+        ['--library','import module module from core.identity;'+hidden+first,-40],
+        ['--library','define struct S as int actor; end '+first+hidden,-40],
         ['--program',trap,-60],['--sleb',trap,-60],['--compile',hidden,-40],
         ['--library',''],['--library',hidden],['--library',nested],['--library',imported+hidden],
         ['--library',first+hidden+main],['--library','pub fnc bad():int {return 9223372036854775808;}',-52],
@@ -82,6 +88,8 @@ export function checkLibrary(driver,clang,dir) {
         assert(d.code<0 && d.start>=0 && d.start<=d.end && d.end<=input.length,input);
         if (code!==undefined) assert.equal(d.code,code,input);
     }
+    emit('--library','pub fnc do(int shared):int {return shared;}'+
+        'pub fnc done():int {val untrusted=3; return do(untrusted);}');
     assert.equal(emit('--compile',main),emit('--program',main));
     const deferred=emit('--compile',trap);
     assert.match(deferred,/define i32 @main\(\)/);

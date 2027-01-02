@@ -195,7 +195,8 @@ The program profile accepts !, && and || in descending precedence, with
 comparisons tighter than &&. Both sides must be bool even if the right
 operand is skipped. The evaluator and LLVM use the existing conditional
 nodes to evaluate only reached operands. Statement conditionals also
-accept then ... fi. Double slash starts a line comment.
+accept then ... fi. Double slash starts a line comment. Comments accept well-formed UTF-8.
+Malformed encodings and NUL bytes are rejected, even after the last statement.
 
 And and Or short-circuit left to right. Xor evaluates every operand and
 computes odd parity. These three names are reserved for reductions in

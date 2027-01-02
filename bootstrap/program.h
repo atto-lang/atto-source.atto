@@ -83,6 +83,24 @@ static int same(Program *p, Token a, Token b) {
 static int word(Program *p,Token t,const char *name) {
     return t.kind==1 && t.end-t.start==strlen(name) && !memcmp(p->src.bytes+t.start,name,strlen(name));
 }
+// The keyword table of atto-spec chapter 16. Shared and untrusted are contextual.
+static const char *const reserved_words[]={
+    "abstract","actor","arr","as","async","await","block","break","catch","cb","class","conforms",
+    "const","continue","contract","cpu","def","default","defer","define","do","done","elif","else",
+    "elseif","end","eq","extends","false","fi","finally","fnc","for","from","generator","gpu","if",
+    "ifnot","impl","implements","import","interface","is","isoactor","let","loop","match",
+    "matches","module","mut","namespace","nb","neq","new","nlex","null","obj","of","over","panic",
+    "private","pub","quantum","raise","readch","recover","return","routine","rt","select","self",
+    "spawn","static","struct","super","suspends","switch","then","throw","trait","trap",
+    "true","try","type","typeof","types","unless","val","void","while","writech",
+    "yield"
+};
+static void check_name(Program *p,Token t,int callable) {
+    if(callable && (t.kind==DO_K || word(p,t,"done"))) return;
+    for(size_t i=0;i<sizeof reserved_words/sizeof *reserved_words;i++)
+        if(word(p,t,reserved_words[i])) fail_at(p,t,-40);
+}
+
 static int shape_id(Program *p,Token name) {
     for(int i=0;i<p->shapes_used;i++) if(same(p,p->shapes[i].name,name)) return i+1;
     return 0;
@@ -114,7 +132,15 @@ static void advance(Program *p) {
 static void advance(Program *p) {
     Token t=next_token(p->src,&p->cursor,1);
     while(t.kind=='/' && p->cursor<p->src.length && p->src.bytes[p->cursor]=='/') {
-        while(p->cursor<p->src.length && p->src.bytes[p->cursor]!='\n') p->cursor++;
+        int state=0;
+        while(p->cursor<p->src.length) {
+            size_t pos=p->cursor++;
+            int b=p->src.bytes[pos];
+            state=(int)seed_comment_step(state,b);
+            if(state<0) fail_at(p,(Token){0,pos,pos+1},-1);
+            if(b=='\n') break;
+        }
+        if(state) fail_at(p,(Token){0,p->cursor,p->cursor},-1);
         t=next_token(p->src,&p->cursor,1);
     }
     if(t.kind<0) fail_at(p,t,t.kind);
@@ -157,6 +183,7 @@ static void import_unit(Program *p) {
     if(!word(p,p->tok,"module")) fail_at(p,p->tok,-62);
     advance(p);
     Token alias=take(p,1);
+    check_name(p,alias,0);
     if(module_alias(p,alias)) fail_at(p,alias,-51);
     if(!word(p,p->tok,"from")) fail_at(p,p->tok,-62);
     const unsigned char *s=p->src.bytes;
@@ -201,6 +228,7 @@ static Token path_member(Program *p,int *dots) {
         ++*dots;
         advance(p);
         member=p->tok;
+        if(member.kind==DO_K) member.kind=1;
         if(member.kind!=1) break;
         advance(p);
     }
@@ -211,13 +239,14 @@ static Token path_member(Program *p,int *dots) {
 }
 // Find the module named by the path that starts at one offset and ends before
 // its member. Module ids follow the core units. Zero means no such module.
-static int find_module(Program *p,size_t at,Token member) {
+static int find_module(Program *p,size_t at,Token member,Token *head) {
     Token parts[PARTS];
     int count=0;
     size_t cursor=p->cursor;
     Token saved=p->tok;
     p->cursor=at;
     advance(p);
+    *head=p->tok;
     while(p->tok.start!=member.start && count<PARTS) {
         parts[count++]=take(p,1);
         take(p,'.');
@@ -252,6 +281,7 @@ static int lookup(Program *p,Function *f,Token t) {
     return -1;
 }
 static void bind_slot(Program *p,Function *f,Token t,int init,int mode) {
+    check_name(p,t,0);
     if(f->count>=SLOTS || f->count-f->extra>=BINDINGS) fail_at(p,t,-50);
     if(init<0 && lookup(p,f,t)>=0) fail_at(p,t,-51);
     f->mode[f->count]=mode;
@@ -388,7 +418,7 @@ static int expression(Program *p,Function *f,int min,int depth) {
             lhs=expression(p,f,30,depth+1);
             lhs=node(p,(Expr){.op=t.kind=='-'?NEGATE:POSITIVE,.at=t,.left=lhs});
         }
-    } else if(t.kind==1) {
+    } else if(t.kind==1 || t.kind==DO_K) {
         advance(p);
         int slot=lookup(p,f,t);
         int module=p->module;
@@ -499,6 +529,7 @@ static void shape_declaration(Program *p) {
     if(!word(p,p->tok,"struct")) fail_at(p,p->tok,-40);
     advance(p);
     Token tag=take(p,1);
+    check_name(p,tag,0);
     if(shape_id(p,tag) || word(p,tag,"Array")) fail_at(p,tag,-51);
     if(p->shapes_used==BINDINGS) fail_at(p,tag,-50);
     Shape *s=&p->shapes[p->shapes_used++];
@@ -508,6 +539,7 @@ static void shape_declaration(Program *p) {
         if(s->count==BINDINGS) fail_at(p,p->tok,-50);
         Type type=scalar_type(p);
         Token key=take(p,1);
+        check_name(p,key,0);
         if(field_index(p,s,key)>=0) fail_at(p,key,-51);
         s->types[s->count]=type;
         s->fields[s->count++]=key;
@@ -723,9 +755,10 @@ static void declaration(Program *p) {
     f->module=p->module;
     f->exported=visible;
     f->name=p->tok;
+    check_name(p,f->name,1);
     if(reduction(p,f->name)) fail_at(p,f->name,-51);
     if(p->tok.kind==130 && visible && !p->module) p->entry=p->nf;
-    else if(p->tok.kind!=1) fail_at(p,p->tok,-40);
+    else if(p->tok.kind!=1 && p->tok.kind!=DO_K) fail_at(p,p->tok,-40);
     for(int i=0;i<p->nf;i++) if(p->fn[i].module==p->module && same(p,f->name,p->fn[i].name)) fail_at(p,f->name,-51);
     p->nf++;
     advance(p);
@@ -786,10 +819,9 @@ static void resolve_calls(Program *p) {
             if(e->op!=CALL) continue;
             int module=(int)e->value;
             if(e->value<0) {
-                size_t at=(size_t)(-e->value-1), cursor=at;
-                module=find_module(p,at,e->at);
+                Token head;
+                module=find_module(p,(size_t)(-e->value-1),e->at,&head);
                 if(!module) fail_at(p,e->at,-53);
-                Token head=next_token(p->src,&cursor,1);
                 for(int k=0;k<f->count;k++) if(same(p,head,f->names[k])) fail_at(p,head,-67);
             }
             int j=member(p,module,e->at);
@@ -803,18 +835,6 @@ static void resolve_calls(Program *p) {
         }
     }
 }
-// The keyword table of atto-spec chapter 16. None of them names a module.
-static const char *const module_keywords[]={
-    "abstract","actor","arr","as","async","await","block","break","catch","cb","class","conforms",
-    "const","continue","contract","cpu","def","default","defer","define","do","done","elif","else",
-    "elseif","end","eq","extends","false","fi","finally","fnc","for","from","generator","gpu","if",
-    "ifnot","impl","implements","import","interface","is","isoactor","let","loop","match",
-    "matches","module","mut","namespace","nb","neq","new","nlex","null","obj","of","over","panic",
-    "private","pub","quantum","raise","readch","recover","return","routine","rt","select","self",
-    "shared","spawn","static","struct","super","suspends","switch","then","throw","trait","trap",
-    "true","try","type","typeof","types","unless","untrusted","val","void","while","writech",
-    "yield"
-};
 // define [pub] module foo.bar as ... end, or the same with braces.
 static void module_declaration(Program *p) {
     if(p->tok.kind==128) advance(p);
@@ -825,8 +845,7 @@ static void module_declaration(Program *p) {
     Token name=p->tok;
     for(;;) {
         if(m->count==PARTS) fail_at(p,name,-50);
-        for(size_t i=0;i<sizeof module_keywords/sizeof *module_keywords;i++)
-            if(word(p,p->tok,module_keywords[i])) fail_at(p,p->tok,-40);
+        check_name(p,p->tok,0);
         m->parts[m->count++]=take(p,1);
         if(p->tok.kind!='.') break;
         advance(p);

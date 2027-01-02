@@ -77,21 +77,19 @@ export function checkRegions(driverRun,clang,work) {
     }
     console.log('Byte storage denials',2*denials.length);
     if (!clang) return;
-    const code=std+'fnc probe(int end_offset,int offset,int value):int {'+
+    const code=std+'pub fnc probe(int end_offset,int offset,int value):int {'+
         'val b=bytes.ByteBuffer.allocate(9); b.write_u8(7,42); '+
-        'if true {val w=b.view_mut(2,end_offset); w.set_byte(offset,value);} return b.byte_at(7);}'+
-        main('return probe(8,5,42);');
-    const compiled=driverRun('--program',code,hosted);
+        'if true {val w=b.view_mut(2,end_offset); w.set_byte(offset,value);} return b.byte_at(7);}';
+    const compiled=driverRun('--library',code,hosted);
     assert.equal(compiled.status,0,compiled.stderr.toString());
-    const ir=compiled.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
-        '\ndefine i64 @run(i64 %a,i64 %b,i64 %c) {\n  %r = call i64 @f0(i64 1,i64 %a,i64 %b,i64 %c)\n  ret i64 %r\n}\n';
+    const ir=compiled.stdout;
     const exe=join(work,'region');
     const caller=`#include <stdint.h>
 #include <stdlib.h>
-extern int64_t run(int64_t,int64_t,int64_t);
+extern int64_t atto_probe__iii_i(int64_t,int64_t,int64_t);
 int main(int argc,char **argv) {
     if(argc!=4) return 1;
-    return (int)run(strtoll(argv[1],0,10),strtoll(argv[2],0,10),strtoll(argv[3],0,10));
+    return (int)atto_probe__iii_i(strtoll(argv[1],0,10),strtoll(argv[2],0,10),strtoll(argv[3],0,10));
 }`;
     for (const level of ['-O0','-O2']) {
         const build=spawnSync(clang,[level,'-x','ir','-','-o',exe+'.o','-c'],{input:ir});

@@ -10,10 +10,10 @@ const sources = [
     'src/bootstrap_program.atto',
     'src/bootstrap_precedence.atto'
 ];
-// The driver imports only integer functions. On rebuilt stages the linker
+// The scalar imports use only integers. On rebuilt stages the linker
 // verifies each public name and its full signature, including the result.
 const imports = {
-    seed_lex_step:4, seed_program_step:4, seed_program_word:1,
+    seed_lex_step:4, seed_comment_step:2, seed_program_step:4, seed_program_word:1,
     seed_unit_word:1, seed_unit_step:2, seed_prec_feed:3, seed_prec_finish:1,
     seed_binding_mode:2, seed_binary_type:3, seed_arm_type:3, seed_return_flow:3,
     seed_call_limit:0, seed_loop_limit:0, seed_loop_admit:2, seed_infix_power:1,
