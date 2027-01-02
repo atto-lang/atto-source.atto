@@ -31,10 +31,10 @@ printf '#include <stdint.h>\n#include "lexer.h"\n#include "precedence.h"\n' > "$
     s/ neq / != /g
     s/^    else$/    } else {/
     s/\bfi\b/}/g
-    s/stdio.println\(([a-z_]+)\);/ores_string_print(ores_string_from_i64(\1),1);/
-    s/stdio.print\(([a-z_]+)\);/ores_string_print(ores_string_from_i64(\1),0);/
-    s/stdio.println\((".*")\);/ores_string_print(ores_string_literal(\1,sizeof(\1)-1),1);/
-    s/stdio.print\((".*")\);/ores_string_print(ores_string_literal(\1,sizeof(\1)-1),0);/' src/bootstrap_emit.atto
+    s/stdio.println\(([a-z_]+)\);/ores_string_print_i64(\1,1);/
+    s/stdio.print\(([a-z_]+)\);/ores_string_print_i64(\1,0);/
+    s/stdio.println\((".*")\);/ores_string_print(ores_string_static_literal(\1,sizeof(\1)-1),1);/
+    s/stdio.print\((".*")\);/ores_string_print(ores_string_static_literal(\1,sizeof(\1)-1),0);/' src/bootstrap_emit.atto
 } > "$tmp/emit.c"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I. -I"$tmp" "$tmp/emit.c" "$tmp/projected.c" bootstrap/source_driver.c -o "$tmp/driver"
 node tests/source_driver.mjs "$tmp/driver"

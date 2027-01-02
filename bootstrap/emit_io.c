@@ -21,6 +21,11 @@ int64_t ores_string_literal(const char *text, int64_t n) {
     pending=1;
     return 1;
 }
+// The LLVM emitter now uses static literal handles for constant text.
+// Keep the bootstrap's single-pending-value and bounded-output contract.
+int64_t ores_string_static_literal(const char *text, int64_t n) {
+    return ores_string_literal(text,n);
+}
 int64_t ores_string_from_i64(int64_t value) {
     char digits[32];
     int n=snprintf(digits,sizeof digits,"%" PRId64,value);
@@ -35,6 +40,10 @@ int64_t ores_string_print(int64_t handle,int64_t newline) {
     pending=0;
     if (newline) buffer[length++]='\n';
     return 0;
+}
+// Numeric console output now bypasses the general guest String value.
+int64_t ores_string_print_i64(int64_t value,int64_t newline) {
+    return ores_string_print(ores_string_from_i64(value),newline);
 }
 int publish_module(void) {
     if (failed || pending || !length) return -1;
