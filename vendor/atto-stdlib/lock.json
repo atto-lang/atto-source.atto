@@ -1,21 +1,21 @@
 {
   "version": 1,
   "upstream": {
-    "commit": "34d0d9dc2963f3ca367e47c0fa0efcdaee210464",
-    "tree": "0e4042f77a0005b803ee9865998ba64fb16f770a"
+    "commit": "c31395cfe91cda86377dc25465ecd7ca7f06914a",
+    "tree": "dc9c90c0ce3e0085d4ee2ebe80a5b671a901926a"
   },
   "units": [
     {
       "source": "stdlib/alloc/policy/arena_lifecycle.atto",
       "output": "stdlib/alloc/policy/arena_lifecycle.atto",
-      "source_sha256": "0646fab42e50896d7cb7910e8805b7f5a8452578e6026699b9ad658252585723",
-      "output_sha256": "0646fab42e50896d7cb7910e8805b7f5a8452578e6026699b9ad658252585723"
+      "source_sha256": "c80346487f0050857b52c2826e940a86e08136fd77cda9a42b264ce1b41f8321",
+      "output_sha256": "c80346487f0050857b52c2826e940a86e08136fd77cda9a42b264ce1b41f8321"
     },
     {
       "source": "stdlib/core/byte_bounds.atto",
       "output": "stdlib/core/byte_bounds.atto",
-      "source_sha256": "7465eb4b8e3325957d47fd0fc92206e75231c1ad140b5605cec56c5262cb5c7e",
-      "output_sha256": "7465eb4b8e3325957d47fd0fc92206e75231c1ad140b5605cec56c5262cb5c7e"
+      "source_sha256": "a6bfcafbba814ff6d28a84147f5300b18d3d47b04f93bc95501829a0d5368a8f",
+      "output_sha256": "a6bfcafbba814ff6d28a84147f5300b18d3d47b04f93bc95501829a0d5368a8f"
     },
     {
       "source": "stdlib/core/cell.atto",
@@ -32,14 +32,28 @@
     {
       "source": "stdlib/core/perf_ids.atto",
       "output": "stdlib/perf_ids.atto",
-      "source_sha256": "f9af48da6e11ad22469c7274370e42ec42e5c78f2860fef0dd39fa38f99c7d51",
-      "output_sha256": "f9af48da6e11ad22469c7274370e42ec42e5c78f2860fef0dd39fa38f99c7d51"
+      "source_sha256": "b5dc78d384ff747b35c38b512fba14a17ada610d85374ac0242797165c00ff8e",
+      "extension": "vendor/atto-stdlib/extensions/core/perf_ids.atto.inc",
+      "extension_sha256": "aa9d123ff5a3d49102a2004b32bd688c2def0dbf7dcc89a0194ac93ac9205983",
+      "output_sha256": "3a7a83def0f775b70dfc0ae9975e2cbaab05eff5df0de0c44986a3d2b7e8654f"
     },
     {
-      "source": "stdlib/std/stream_watermarks.atto",
+      "source": "stdlib/core/stream_watermarks.atto",
       "output": "stdlib/std/stream_watermarks.atto",
-      "source_sha256": "8814fd504c414006570ae06b4059b777c84ef02882f6175978bb472a2bf1e6f6",
-      "output_sha256": "8814fd504c414006570ae06b4059b777c84ef02882f6175978bb472a2bf1e6f6"
+      "source_sha256": "dd06891a3607c147f6284a050e2377192e190fa02a418e53b860a3246a3144cf",
+      "output_sha256": "dd06891a3607c147f6284a050e2377192e190fa02a418e53b860a3246a3144cf"
+    },
+    {
+      "source": "stdlib/core/size_math.atto",
+      "output": "stdlib/core/size_math.atto",
+      "source_sha256": "d180c7c46fa169a2954f49654730fcbfb62044a594e543e4ec33052391e606e5",
+      "output_sha256": "d180c7c46fa169a2954f49654730fcbfb62044a594e543e4ec33052391e606e5"
+    },
+    {
+      "source": "stdlib/core/u32_endian.atto",
+      "output": "stdlib/core/u32_endian.atto",
+      "source_sha256": "68c318400ae3d94689ae81d0fd6bf0e29f54990def2ddd859732a2fd9825090c",
+      "output_sha256": "68c318400ae3d94689ae81d0fd6bf0e29f54990def2ddd859732a2fd9825090c"
     }
   ]
 }

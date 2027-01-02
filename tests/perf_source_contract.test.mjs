@@ -9,7 +9,7 @@ const no_comments=source=>source.replace(/\/\/[^\n]*/g,'');
 
 test('static probe IDs align with Java/CorePerf registry and optional-JIT manifest',()=>{
   const records=[...ids.matchAll(/pub fnc ([a-z0-9_]+)\(\) -> int \{ return (\d+); \}/g)];
-  assert.deepEqual(records.map(x=>Number(x[2])),[23,24,25,26,27,28,29]);
+  assert.deepEqual(records.map(x=>Number(x[2])).sort((a,b)=>a-b),[23,24,25,26,27,28,29]);
   assert.equal(new Set(records.map(x=>x[1])).size,7);
 });
 test('disabled clock path returns without monotonic clock access',()=>{
