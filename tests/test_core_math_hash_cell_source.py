@@ -5,13 +5,13 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PINS = {
-  "math": "bc26640a826c8f397702ea2cb96f5102214d5032",
-  "hash": "63d532b82488e0c74c05e3bb33c002f45dde9347",
+  "math": "ea286b2d64442e9427d94f347f749358d3feb529",
+  "hash": "6857c5059c9eee7614811201a5457735d4a3b636",
   "cell": "0a53733d981a7f9beaf7a3fbbe5a2cc27b1c07c6"
 }
 
 class CoreBootstrapSource(unittest.TestCase):
-    def test_pinned_backend_owned_atto_bytes(self):
+    def test_pinned_atto_source_bytes(self):
         for name, expected in PINS.items():
             path = ROOT / "library" / "atto.core" / (name + ".atto")
             self.assertTrue(path.is_file())
@@ -41,7 +41,8 @@ class CoreBootstrapSource(unittest.TestCase):
 
     def test_no_fake_cell_compiler_authority(self):
         text = (ROOT / "library" / "atto.core" / "cell.atto").read_text("utf-8")
-        self.assertIn("not interior mutability",text)
+        self.assertIn("not* shared mutable storage or RefCell<T>", text)
+        self.assertIn("predicate result must NEVER be represented as a live borrow capability", text)
         self.assertIn("can_borrow_write",text)
 
 

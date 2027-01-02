@@ -72,8 +72,8 @@ redundant_mut warning pointing to mut. This profile has no mutable interior
 for integers.
 
 A second let in the same scope shadows a let. The initializer reads the old
-environment. Explicit set x = expr replaces a let, while bare assignment
-is rejected. Mixed qualifier collisions are conservatively rejected.
+environment. Use `set x <- expr` to replace a let. Both `set x = expr` and bare
+assignment are rejected. Mixed qualifier collisions are conservatively rejected.
 Parameters are fixed. Each declaration consumes a slot. A set reuses the existing slot. Code -57 denotes replacement of a fixed or missing name. An
 earlier initializer still executes if its result is subsequently shadowed.
 The profile does not implement set! or reference types.
@@ -306,9 +306,11 @@ pub fnc main(): int {
 }
 ```
 
-The build embeds the pinned Atto sources for identity, byte_bounds and
-size_math. Node is required at build time. Core imports select from those three
-sources, with no filesystem or package fallback. A unit is parsed once
+The build embeds the pinned Atto sources for identity, byte_bounds,
+size_math, math, hash and cell. Node is required at build time. The named
+math, hash and cell modules are verified byte-for-byte before their outer
+module frame is removed for the existing import namespace. Core imports
+select from those six sources without filesystem or package fallback. A unit is parsed once
 and has a distinct function namespace. Only its public functions are
 callable through the alias. The combined input and selected units must
 fit the 65536-byte scanner budget. The driver accepts both return annotation

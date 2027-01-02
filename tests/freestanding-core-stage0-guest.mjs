@@ -12,9 +12,9 @@ const compiler=resolve(bin),digest=b=>createHash('sha256').update(b).digest('hex
 assert.equal(digest(readFileSync(compiler)),pin);
 const pins={
  identity:'40aa48e5508c8fe24aa5ef7ebe2bde73aaad0b57',
- byte_bounds:'3c8544bb4e8d87fe63b1284a627913aea6d91527',
- size_math:'ae7bc1a9200e02635b0ab9d26438f10385564067',
- u32_endian:'92297c9df0169ab63197faf74f45af39ae5b7091'
+ byte_bounds:'4e15e8ba58a579c36b87f61c7bfe5572ef966522',
+ size_math:'5b67c0ef7dfc8b76bd95b6e29d2f4cb3c60ae363',
+ u32_endian:'d23383bb656935605683f4afc1f5c88e3300cb50'
 };
 const source=Object.entries(pins).map(([name,sha])=>{
  const bytes=readFileSync(new URL('../stdlib/core/'+name+'.atto',import.meta.url));
@@ -61,6 +61,34 @@ try{
   assert.equal(instance.exports.panic_code.value,0);
   rmSync(output);
  }
+ // The three named core units use the same physical sources and public
+ // member names as the historical external-bootstrap guest fixture. This
+ // scalar Stage-0 lane stages the declarations in a single source unit.
+ const modulePins={
+  math:'ea286b2d64442e9427d94f347f749358d3feb529',
+  hash:'6857c5059c9eee7614811201a5457735d4a3b636',
+  cell:'0a53733d981a7f9beaf7a3fbbe5a2cc27b1c07c6'
+ };
+ const modules=Object.entries(modulePins).map(([name,sha])=>{
+  const bytes=readFileSync(new URL('../library/atto.core/'+name+'.atto',import.meta.url));
+  assert.equal(createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex'),sha);
+  return bytes.toString('utf8');
+ }).join('\n');
+ const fixture=readFileSync(new URL('../contracts/core-math-hash-cell-v1/guest.atto',import.meta.url),'utf8');
+ const imports=fixture.match(/^import module .*;$/gm)??[];
+ assert.deepEqual(imports,Object.keys(modulePins).map(name=>`import module ${name} from "../../library/atto.core/${name}.atto";`));
+ const input=join(dir,'module-guest.atto'),output=join(dir,'module-guest.wasm');
+ writeFileSync(input,modules+'\n'+fixture.replace(/^import module .*;$/gm,''));
+ const r=spawnSync(compiler,[input,'-o',output],{encoding:'utf8',timeout:120000,maxBuffer:4*1024*1024});
+ assert.ifError(r.error);assert.equal(r.signal,null);assert.equal(r.status,0,r.stderr);
+ const mod=new WebAssembly.Module(readFileSync(output));
+ assert.deepEqual(WebAssembly.Module.imports(mod),[]);
+ const instance=new WebAssembly.Instance(mod,{});
+ assert.equal(instance.exports.main(),42n);
+ assert.equal(instance.exports.panic_code.value,0);
+ const checks=(fixture.match(/^  if /gm)??[]).length;
+ assert.equal(checks,31);
  assert.equal(digest(readFileSync(compiler)),pin);
  console.log('ATTO_CORE_STAGE0_GUEST_PASS cases='+cases.length);
+ console.log('ATTO_CORE_STAGE0_MODULE_GUEST_PASS checks='+checks);
 }finally{rmSync(dir,{recursive:true,force:true});}

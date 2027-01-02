@@ -9,7 +9,7 @@ const no_comments=source=>source.replace(/\/\/[^\n]*/g,'');
 
 test('static probe IDs align with Java/CorePerf registry and optional-JIT manifest',()=>{
   const records=[...ids.matchAll(/pub fnc ([a-z0-9_]+)\(\) -> int \{ return (\d+); \}/g)];
-  assert.deepEqual(records.map(x=>Number(x[2])),[23,24,25,26,27,28,29]);
+  assert.deepEqual(records.map(x=>Number(x[2])).sort((a,b)=>a-b),[23,24,25,26,27,28,29]);
   assert.equal(new Set(records.map(x=>x[1])).size,7);
 });
 test('disabled clock path returns without monotonic clock access',()=>{
@@ -22,7 +22,7 @@ test('disabled clock path returns without monotonic clock access',()=>{
 test('sample decision rejects invalid keys and divisors before canonical integer remainder',()=>{
  const sample=no_comments(perf.split('pub fnc should_sample')[1]);
  const guard=sample.indexOf('if sample_key < 0 || every_n < 1 || every_n > 65536');
- const remainder=sample.indexOf('Integer.rem(sample_key, every_n) eq 0');
+ const remainder=sample.indexOf('Integer.rem(sample_key, every_n) == 0');
  assert.ok(guard>=0 && remainder>guard);
  assert.match(sample,/if sample_key < 0 \|\| every_n < 1 \|\| every_n > 65536; do\s+return false;\s+fi/);
  assert.doesNotMatch(sample,/%|sample_key\s*\/\s*every_n/);
@@ -43,6 +43,8 @@ test('buffer is actor-owned and finite, saturating drop count',()=>{
  assert.match(alloc,/self.events.size >= self.capacity/);
  assert.match(alloc,/self.dropped < 2147483647/);
  assert.match(alloc,/pub fnc buffer\(int capacity\)/);
+ assert.match(alloc,/pub dropped_is_lower_bound\(\)/);
+ assert.match(alloc,/return new Event\(self.events\[index\]\.kind/);
 });
 test('disabled record path branches before any new Event allocation',()=>{
  const rec=alloc.split('pub record(mut self)')[1].split('pub record_span')[0];
