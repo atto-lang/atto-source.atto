@@ -44,7 +44,28 @@ fnc ir_division(int op, int id, int lhs, int rhs): int {
     return 0;
 }
 
+fnc ir_shift(int id, int lhs, int rhs): int {
+    stdio.print("  %v");
+    stdio.print(id);
+    stdio.print(" = call i64 @checked_shift(i64 %v");
+    stdio.print(lhs);
+    stdio.print(", i64 %v");
+    stdio.print(rhs);
+    stdio.println(")");
+    return 0;
+}
+
 fnc ir_prelude(): int {
+    stdio.println("define internal i64 @checked_shift(i64 %value, i64 %count) {");
+    stdio.println("  %valid = icmp ult i64 %count, 64");
+    stdio.println("  br i1 %valid, label %ok, label %bad");
+    stdio.println("bad:");
+    stdio.println("  call void @llvm.trap()");
+    stdio.println("  unreachable");
+    stdio.println("ok:");
+    stdio.println("  %result = ashr i64 %value, %count");
+    stdio.println("  ret i64 %result");
+    stdio.println("}");
     stdio.println("define internal i64 @read_byte(ptr %base, i64 %length, i64 %index) {");
     stdio.println("  %valid = icmp ult i64 %index, %length");
     stdio.println("  br i1 %valid, label %ok, label %bad");
@@ -569,6 +590,7 @@ pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 37 then return ir_fold(op, a, b, c); fi
     if op eq 38 then return ir_fold(op, a, b, c); fi
     if op eq 39 then return ir_fold(op, a, b, c); fi
+    if op eq 47 then return ir_shift(a, b, c); fi
     if op eq 46 then return ir_read_byte(a, b, c); fi
     if op eq 40 then return ir_data(op, a, b); fi
     if op eq 41 then return ir_data(op, a, b); fi

@@ -2,6 +2,7 @@
 pub fnc seed_infix_power(int kind): int {
     if kind eq 156 then return 3; fi
     if kind eq 157 then return 2; fi
+    if kind eq 159 then return 8; fi // ashr, between ordering and addition
     if kind eq 60 then return 6; fi
     if kind eq 62 then return 6; fi
     if kind eq 149 then return 6; fi
@@ -81,6 +82,7 @@ pub fnc seed_program_word(int word): int {
     if word eq 26547417323 then return 153; fi // break
     if word eq 56224039483194085 then return 154; fi // continue
     if word eq 12911 then return 155; fi // do
+    if word eq 205321330 then return 159; fi // ashr
     return seed_unit_word(word);
 }
 
@@ -154,4 +156,19 @@ pub fnc seed_return_flow(int prior, int yes, int no): int {
 // Maximum active calls below the entry function, shared by both backends.
 pub fnc seed_call_limit(): int {
     return 64;
+}
+
+// Accumulate negative magnitudes so INT64_MIN can be represented throughout.
+// A positive result is the failure sentinel, outside the accumulator domain.
+pub fnc seed_decimal_step(int acc, int digit, int negative): int {
+    if acc > 0 then return 1; fi
+    if digit < 0 then return 1; fi
+    if digit > 9 then return 1; fi
+    if negative < 0 then return 1; fi
+    if negative > 1 then return 1; fi
+    if acc < -922337203685477580 then return 1; fi
+    if acc eq -922337203685477580 then
+        if digit > 7 + negative then return 1; fi
+    fi
+    return acc * 10 - digit;
 }
