@@ -15,15 +15,16 @@ extern int64_t seed_loop_admit(int64_t,int64_t);
 extern int publish_module(void);
 extern int64_t seed_emit_llvm(int64_t,int64_t,int64_t,int64_t);
 extern int64_t seed_infix_power(int64_t);
+extern int64_t seed_decimal_step(int64_t,int64_t,int64_t);
 extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
 
 enum { FUNCTIONS=64, BINDINGS=64, MAX_ARRAY=64, EXTRA_CELLS=384,
        SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, CORE=sizeof(core_units)/sizeof(core_units[0])-1, MODULES=64, PARTS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
-typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE, BYTE_LITERAL, BYTE_LENGTH, BYTE_READ, BYTE_REF } Op;
+typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE, BYTE_LITERAL, BYTE_LENGTH, BYTE_READ, BYTE_REF, ASHR } Op;
 typedef enum { INFER, I64, BOOL, BYTES } Type;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
-       IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K, BREAK_K, CONTINUE_K, DO_K, AND_K, OR_K, XOR_K };
+       IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K, BREAK_K, CONTINUE_K, DO_K, AND_K, OR_K, XOR_K, ASHR_K };
 typedef struct {
     Op op;
     Type type;
@@ -234,13 +235,12 @@ static void bind_slot(Program *p,Function *f,Token t,int init,int mode) {
 }
 static int literal(Program *p,int negative) {
     Token t=take(p,2);
-    uint64_t n=0, limit=(uint64_t)INT64_MAX+negative;
+    int64_t n=0;
     for(size_t i=t.start;i<t.end;i++) {
-        unsigned digit=p->src.bytes[i]-'0';
-        if(n>(limit-digit)/10) fail_at(p,t,-52);
-        n=n*10+digit;
+        n=seed_decimal_step(n,p->src.bytes[i]-'0',negative);
+        if(n>0) fail_at(p,t,-52);
     }
-    int64_t v=n>(uint64_t)INT64_MAX ? INT64_MIN : negative ? -(int64_t)n : (int64_t)n;
+    int64_t v=negative ? n : -n;
     return node(p,(Expr){.op=LITERAL,.at=t,.value=v});
 }
 static int expression(Program *,Function *,int,int);
@@ -451,7 +451,7 @@ static int expression(Program *p,Function *f,int min,int depth) {
             continue;
         }
         int rhs=expression(p,f,power+1,depth+1);
-        lhs=node(p,(Expr){.op=power<10?COMPARE:t.kind=='+'?ADD:t.kind=='-'?SUB:t.kind=='/'?QUOTIENT:MUL,.at=t,.left=lhs,.right=rhs});
+        lhs=node(p,(Expr){.op=t.kind==ASHR_K?ASHR:power<10?COMPARE:t.kind=='+'?ADD:t.kind=='-'?SUB:t.kind=='/'?QUOTIENT:MUL,.at=t,.left=lhs,.right=rhs});
     }
 }
 
@@ -841,7 +841,7 @@ static void check_types(Program *p) {
                 case NEGATE: case POSITIVE:
                     if(n[e->left].type!=I64) fail_at(p,e->at,-58);
                     break;
-                case ADD: case SUB: case MUL: case QUOTIENT: case REMAINDER: case COMPARE:
+                case ADD: case SUB: case MUL: case QUOTIENT: case REMAINDER: case ASHR: case COMPARE:
                     if(e->op==COMPARE && e->value && n[e->left].type!=BOOL) fail_at(p,e->at,-58);
                     type=(int)seed_binary_type(e->op==REMAINDER?'/':e->at.kind,n[e->left].type,n[e->right].type);
                     break;
@@ -944,6 +944,11 @@ static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
         default: fail_at(p,e->at,-58);
         }
     }
+    if(e->op==ASHR) {
+        if(b<0 || b>=64) fail_at(p,e->at,-68);
+        // Shift only unsigned nonnegative magnitudes, even for INT64_MIN.
+        return a<0 ? -1-(int64_t)((uint64_t)(-1-a)>>b) : (int64_t)((uint64_t)a>>b);
+    }
     if(e->op==QUOTIENT || e->op==REMAINDER) {
         if(!b) fail_at(p,e->at,-60);
         if(a==INT64_MIN && b==-1) {
@@ -1012,7 +1017,7 @@ enum EmitEvent {
     BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY, CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE,
     CMP_GE, IF_START, IF_ELSE, IF_JOIN, LOOP_BEGIN, LOOP_CHECK, LOOP_END, CELL, READ_CELL, WRITE_CELL,
     EXIT_LOOP, REPEAT_LOOP, STMT_JOIN, RETURN_EARLY, CLOSE_DEAD, DIVIDE, REMAIN, ARRAY, ALIAS, ADDRESS, FOLD_AND, FOLD_OR, FOLD_XOR,
-    DATA_START, DATA_BYTE, DATA_END, VIEW_ARG, DATA_ARG, VIEW_LENGTH, VIEW_READ
+    DATA_START, DATA_BYTE, DATA_END, VIEW_ARG, DATA_ARG, VIEW_LENGTH, VIEW_READ, SHIFT_SIGNED
 };
 
 static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
@@ -1100,6 +1105,7 @@ static void lower_module(Program *p) {
             case ALTERNATE: emit(p,IF_ELSE,ARGS+e->slot,0,0); break;
             case CHOOSE: emit(p,IF_JOIN,dst,ref[e->left],ref[e->right]); break;
             case NEGATE: emit(p,MINUS,dst,-1,ref[e->left]); break;
+            case ASHR: emit(p,SHIFT_SIGNED,dst,ref[e->left],ref[e->right]); break;
             case QUOTIENT: case REMAINDER:
                 emit(p,e->op==QUOTIENT?DIVIDE:REMAIN,dst,ref[e->left],ref[e->right]);
                 break;

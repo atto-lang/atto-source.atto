@@ -194,6 +194,10 @@ pub fnc main(): int {
     [unit('if And(false,1/0 eq 0) || Or(true,1/0 eq 0) then 42 else 0 fi'),42n],
     [unit('if false && 1/0 eq 0 || true then 42 else 0 fi'),42n],
     [unit('1/2'),0n],[unit('-7/3'),-2n],[unit('7/-3'),-2n],
+    [unit('-9 ashr 1'),-5n],[unit('-9223372036854775808 ashr 63'),-1n],
+    [unit('9223372036854775807 ashr 0'),9223372036854775807n],
+    [unit('if 24+8 ashr 1+1 ashr 1 eq 4 then 42 else 0 fi'),42n],
+    [unit('if false then 2 ashr 64 else 42 fi'),42n],
     [unit('2+20/3*4'),26n],[unit('20/3/2'),3n],
     [unit('Integer.rem(-7,3)'),-1n],[unit('Integer.rem(7,-3)'),1n],
     [unit('Integer.rem(-9223372036854775808,-1)'),0n],
@@ -595,6 +599,9 @@ for(const [profile,src,code] of [
     assert.equal(JSON.parse(result.stderr).code,code);
 }
 const bad=[
+    [unit('0 ashr -1'),-68],[unit('1 ashr 64'),-68],[unit('1 ashr 9223372036854775807'),-68],
+    [unit('true ashr 0'),-58],[unit('0 ashr false'),-58],
+    [unit('9223372036854775808'),-52],[unit('-9223372036854775809'),-52],
     ['pub fnc main():int {if true; then return 42; fi return 0;}',-40],
     [arena+unit("1"),-63],[water+unit("1"),-64],
     ...contracts.reject.map(c=>[c.source,c.code]),

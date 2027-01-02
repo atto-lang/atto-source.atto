@@ -340,3 +340,22 @@ alloc-to-std case exercises the freestanding boundary only. No standalone
 alloc profile is exposed. These checks do not certify actual allocator,
 hosted, actor or bare-metal execution. The older core-alloc-std-v1 package
 fixtures are not rewritten or credited as passing.
+
+### Rebuilding the scalar frontend
+
+`bootstrap/build.sh` builds a seed driver, then uses that driver to compile
+the existing scalar prefix, lexer, precedence, unit and program sources.
+`bootstrap/seed_exports.mjs` checks declaration order, integer signatures
+and the C imports before emitting wrappers for the internal LLVM functions.
+The next driver links the new module in place of the externally compiled
+scalar unit. It must compile the identical input to byte-identical LLVM
+before the build publishes that driver. The native driver suite exercises
+the rebuilt functions. The comparison covers the scalar module only. The
+C parser and storage adapter, external build of the Atto emitter, and
+native assembler and linker remain trusted inputs.
+
+Decimal literals use a nonpositive accumulator in Atto to admit the
+minimum signed integer without ever negating its magnitude. The signed
+`ashr` operator takes integer operands, associates left and binds below
+addition and above comparisons. A shift outside 0 through 63 gives -68
+during closed evaluation and traps before the LLVM shift at runtime.
