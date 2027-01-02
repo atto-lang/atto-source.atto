@@ -9,11 +9,8 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 node bootstrap/embed_core.mjs > "$tmp/seed_core.h"
-{
-  sed '/^\/\/ Compiler-internal proof decision/,$d' src/scalar_codegen.atto
-  cat src/bootstrap_lexer.atto src/bootstrap_precedence.atto src/bootstrap_unit.atto src/bootstrap_program.atto
-} > "$tmp/unit.atto"
-"$compiler" "$tmp/unit.atto" > "$tmp/unit.ll"
+node bootstrap/frontend.mjs "$tmp"
+"$compiler" "$tmp/seed.atto" > "$tmp/unit.ll"
 grep '^define ' "$tmp/unit.ll"
 clang=${CLANG:-clang-18}
 "$clang" -std=c11 -Wall -Wextra -Werror -I"$tmp" -c bootstrap/source_driver.c -o "$tmp/driver.o"
@@ -24,14 +21,22 @@ grep -q '^define i64 @seed_emit_llvm(' "$tmp/emit.ll"
 "$clang" -std=c11 -Wall -Wextra -Werror -c bootstrap/emit_io.c -o "$tmp/io.o"
 "$clang" "$tmp/driver.o" "$tmp/io.o" "$tmp/unit.ll" "$tmp/output.ll" -o "$tmp/stage0"
 
-# Rebuild the scalar frontend with its own driver. Only stage0 links unit.ll.
-# The emitter, storage adapter and native toolchain still come from outside.
-cp "$tmp/unit.atto" "$tmp/frontend.atto"
-printf '\npub fnc main(): int { return seed_unit_word(0); }\n' >> "$tmp/frontend.atto"
-"$tmp/stage0" --program < "$tmp/frontend.atto" > "$tmp/stage1.ll"
-node bootstrap/seed_exports.mjs "$tmp/frontend.atto" "$tmp/stage1.ll" > "$tmp/exports.ll"
-"$clang" "$tmp/driver.o" "$tmp/io.o" "$tmp/exports.ll" "$tmp/output.ll" -o "$tmp/stage1"
-"$tmp/stage1" --program < "$tmp/frontend.atto" > "$tmp/stage2.ll"
+# Only the frontend is rebuilt here. The C driver, IO and separately
+# compiled Atto emitter remain shared dependencies of these executables.
+"$clang" -std=c11 -Wall -Wextra -Werror -I"$tmp" -DREBUILT_FRONTEND \
+    -c bootstrap/source_driver.c -o "$tmp/rebuilt.o"
+for stage in 1 2 3; do
+    "$tmp/stage$((stage-1))" --library < "$tmp/unit.atto" > "$tmp/stage$stage.ll"
+    "$clang" "$tmp/rebuilt.o" "$tmp/io.o" "$tmp/stage$stage.ll" "$tmp/output.ll" -o "$tmp/stage$stage"
+done
 cmp "$tmp/stage1.ll" "$tmp/stage2.ll"
-sha256sum "$tmp/stage1.ll" "$tmp/stage2.ll"
-cp "$tmp/stage1" "$out"
+cmp "$tmp/stage2.ll" "$tmp/stage3.ll"
+sha256sum "$tmp"/stage{1,2,3}.ll
+# Run the last linked driver too. Compile unrelated external input and check
+# its result independently before publishing the executable.
+"$tmp/stage3" --compile < tests/fixtures/calculate.atto > "$tmp/probe.ll"
+"$clang" "$tmp/probe.ll" -o "$tmp/probe"
+status=0
+"$tmp/probe" || status=$?
+test "$status" -eq 42
+cp "$tmp/stage3" "$out"

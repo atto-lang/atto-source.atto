@@ -195,7 +195,8 @@ The program profile accepts !, && and || in descending precedence, with
 comparisons tighter than &&. Both sides must be bool even if the right
 operand is skipped. The evaluator and LLVM use the existing conditional
 nodes to evaluate only reached operands. Statement conditionals also
-accept then ... fi. Double slash starts a line comment.
+accept then ... fi. Double slash starts a line comment. Comments accept well-formed UTF-8.
+Malformed encodings and NUL bytes are rejected, even after the last statement.
 
 And and Or short-circuit left to right. Xor evaluates every operand and
 computes odd parity. These three names are reserved for reductions in
@@ -387,18 +388,57 @@ alloc-to-std case. These checks do not certify actual allocator,
 hosted, actor or bare-metal execution. The older core-alloc-std-v1 package
 fixtures are not rewritten or credited as passing.
 
+### Compile-only and library modes
+
+`--compile` requires a public zero-argument integer main. It emits LLVM
+without executing the program. For example, division by zero in an evaluated
+expression traps when the compiled program runs. The existing `--program`,
+`--sleb` and `--scalar-ir` modes still evaluate closed input and reject
+that division before publication. Every mode checks all function bodies,
+including untaken arms. The same profile and provider rules apply.
+
+`--library` requires at least one public top-level function and rejects
+a main. It emits only public top-level wrappers. Helpers, nested modules
+and imported functions stay internal. The bootstrap ABI names each wrapper
+`atto_<name>__<arguments>_<result>`. Each argument contributes one letter.
+An empty argument list contributes no letters.
+
+| Type | Letter | Native representation |
+| --- | --- | --- |
+| int | i | signed 64-bit integer |
+| bool | b | signed 64-bit integer, exactly 0 or 1 |
+| Array<byte> | s | immutable byte pointer followed by signed 64-bit length, parameters only |
+
+For example, `scan_next(Array<byte> source, int offset): int` exports
+`atto_scan_next__si_i`. A caller must supply readable storage for the entire
+call. A null pointer is valid only with length zero. Noncanonical Booleans,
+negative lengths, nonempty null views and invalid byte indices trap.
+
+```sh
+/tmp/atto-driver --library --profile=core < src/bootstrap_lexer.atto > /tmp/lexer.ll &&
+    clang-18 -c /tmp/lexer.ll -o /tmp/lexer.o
+```
+
 ### Rebuilding the scalar frontend
 
-`bootstrap/build.sh` builds a seed driver, then uses that driver to compile
-the existing scalar prefix, lexer, precedence, unit and program sources.
-`bootstrap/seed_exports.mjs` checks declaration order, integer signatures
-and the C imports before emitting wrappers for the internal LLVM functions.
-The next driver links the new module in place of the externally compiled
-scalar unit. It must compile the identical input to byte-identical LLVM
-before the build publishes that driver. The native driver suite exercises
-the rebuilt functions. The comparison covers the scalar module only. The
-C parser and storage adapter, external build of the Atto emitter, and
-native assembler and linker remain trusted inputs.
+`bootstrap/frontend.mjs` lists the complete lexer, unit, program and
+precedence sources for the external seed. It adds the byte-view scanner
+for all three frontend rebuilds. Each stage compiles the same source bytes
+in library mode. The linker checks the driver's expected typed imports.
+Reordering two functions cannot redirect a public name to its neighbor.
+
+The seed driver still scans program input with the C adapter. Each
+rebuilt driver calls `scan_next` in Atto, so the scanner tokenizes its own
+implementation during the second and third compilations. Token packets
+encode `(start * 65537 + end) * 256 + kind`, with negative packets carrying
+diagnostics. The driver checks the bounds before using a packet.
+
+`bootstrap/build.sh` links each resulting driver, compares the three
+frontend LLVM files byte for byte and runs the final driver on a separate
+program whose native exit must be 42. Only then does it publish the driver.
+The C parser, type checker and storage adapter, externally compiled Atto
+emitter and native toolchain are shared. This checks a frontend fixed point.
+Full compiler self-hosting still requires the [bootstrap gates](BOOTSTRAP_GATES.md).
 
 Decimal literals use a nonpositive accumulator in Atto to admit the
 minimum signed integer without ever negating its magnitude. The signed

@@ -1,3 +1,5 @@
+import {checkLibrary} from "./library_driver.mjs";
+import {checkScan} from "./bootstrap_scan.mjs";
 import {checkScalarIR} from './scalar_ir.mjs';
 import {regionCases,checkRegions} from './region_driver.mjs';
 import {createHash} from 'node:crypto';
@@ -101,7 +103,7 @@ samples.set(' '.repeat(1023)+'4+2*5',14n);
 errors.set(' '.repeat(1022)+'1 2',-1025n);
 errors.set('1+'.repeat(70)+'*2',-141n);
 errors.set(' '.repeat(1080)+'x',-1081n);
-const readByte='fnc read(Array<byte> data,int i):int {return data[i];}';
+const readByte='pub fnc read(Array<byte> data,int i):int {return data[i];}';
 const point='define struct Point as int x; int y; end ';
 const fullArray='['+Array(64).fill(0).join(',')+']';
 const sixArrays=Array.from({length:6},(_,i)=>'let a'+i+'='+fullArray+';').join('');
@@ -514,21 +516,19 @@ int main(int argc, char **argv) {
             ['0'.repeat(65535)+'7',7n],[' '.repeat(65535)+'x',-65536n],
             [' '.repeat(65536),-65537n],['1+'.repeat(2048),-4097n]];
     for(const [program,cases] of [[arenaParser,arenaCases],[parser,streamCases]]) {
-        const parsed=driverRun('--program',program+readByte+unit(parserCall('1')));
+        const parsed=driverRun('--library',program+readByte);
         assert.equal(parsed.status,0,parsed.stderr.toString());
-        writeFileSync(file,parsed.stdout.toString().replace('define i32 @main()', 'define i32 @os_entry()')+
-            '\ndefine i64 @probe(ptr %data, i64 %n) {\n  %r = call i64 @f0(i64 1, ptr %data, i64 %n)\n  ret i64 %r\n}\n'+
-            'define i64 @at_byte(ptr %data, i64 %n, i64 %i) {\n  %r = call i64 @f1(i64 1, ptr %data, i64 %n, i64 %i)\n  ret i64 %r\n}\n');
+        writeFileSync(file,parsed.stdout);
         writeFileSync(caller,`#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
-extern int64_t probe(const unsigned char *,int64_t);
-extern int64_t at_byte(const unsigned char *,int64_t,int64_t);
+extern int64_t atto_parse_digits__s_i(const unsigned char *,int64_t);
+extern int64_t atto_read__si_i(const unsigned char *,int64_t,int64_t);
     int main(int argc,char **argv) {
         unsigned char data[65536];
         size_t n=fread(data,1,sizeof data,stdin);
         if(ferror(stdin)) return 1;
-        printf("%" PRId64,argc==2?at_byte(data,n,strtoll(argv[1],0,10)):probe(data,n));
+        printf("%" PRId64,argc==2?atto_read__si_i(data,n,strtoll(argv[1],0,10)):atto_parse_digits__s_i(data,n));
         return 0;
     }`);
         for(const level of ['-O0','-O2']) {
@@ -572,6 +572,8 @@ for(const [source,want] of [...samples,...errors]) {
 }
 const work=mkdtempSync(join(tmpdir(),'atto-program-'));
 try {
+    checkLibrary(driver,clang,work);
+    checkScan(driver,clang,work);
     checkRegions(driverRun,clang,work);
     checkScalarIR(driverRun,clang,work,unit,signedLeb);
     for (const [input,v,flags] of good) {
@@ -777,7 +779,7 @@ const bad=[
     ['pub fnc main(): int { const x=x; return x; }',-53],
     ['pub fnc main(): int { const x=1; const x=2; return x; }',-51],
     ['pub fnc main(int x): int {return x;}',-54],
-    [unit('loop()')+'fnc loop(): int {return loop();}',-55],
+    [unit('spin()')+'fnc spin(): int {return spin();}',-55],
     [unit('1')+'fnc unused(): int {return missing();}',-53],
     [unit('1').padEnd(65537),-21]
 ];

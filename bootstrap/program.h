@@ -5,19 +5,10 @@
 #include <setjmp.h>
 #include "seed_core.h"
 
-extern int64_t seed_binding_mode(int64_t,int64_t);
-extern int64_t seed_binary_type(int64_t,int64_t,int64_t);
-extern int64_t seed_arm_type(int64_t,int64_t,int64_t);
-extern int64_t seed_return_flow(int64_t,int64_t,int64_t);
-extern int64_t seed_call_limit(void);
-extern int64_t seed_loop_limit(void);
-extern int64_t seed_loop_admit(int64_t,int64_t);
 extern int publish_module(void);
+extern int emit_identifier(const unsigned char *,size_t);
 extern int64_t seed_emit_llvm(int64_t,int64_t,int64_t,int64_t);
-extern int64_t seed_infix_power(int64_t);
-extern int64_t seed_decimal_step(int64_t,int64_t,int64_t);
-extern int64_t seed_sleb_group(int64_t);
-extern int64_t seed_sleb_tail(int64_t);
+typedef enum { PROGRAM, COMPILE, LIBRARY, SLEB, TRACE } Output;
 
 enum { FUNCTIONS=64, BINDINGS=64, MAX_ARRAY=64, EXTRA_CELLS=384,
        SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, CORE=sizeof(core_names)/sizeof(core_names[0])-1, MODULES=64, PARTS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
@@ -92,6 +83,24 @@ static int same(Program *p, Token a, Token b) {
 static int word(Program *p,Token t,const char *name) {
     return t.kind==1 && t.end-t.start==strlen(name) && !memcmp(p->src.bytes+t.start,name,strlen(name));
 }
+// The keyword table of atto-spec chapter 16. Shared and untrusted are contextual.
+static const char *const reserved_words[]={
+    "abstract","actor","arr","as","async","await","block","break","catch","cb","class","conforms",
+    "const","continue","contract","cpu","def","default","defer","define","do","done","elif","else",
+    "elseif","end","eq","extends","false","fi","finally","fnc","for","from","generator","gpu","if",
+    "ifnot","impl","implements","import","interface","is","isoactor","let","loop","match",
+    "matches","module","mut","namespace","nb","neq","new","nlex","null","obj","of","over","panic",
+    "private","pub","quantum","raise","readch","recover","return","routine","rt","select","self",
+    "spawn","static","struct","super","suspends","switch","then","throw","trait","trap",
+    "true","try","type","typeof","types","unless","val","void","while","writech",
+    "yield"
+};
+static void check_name(Program *p,Token t,int callable) {
+    if(callable && (t.kind==DO_K || word(p,t,"done"))) return;
+    for(size_t i=0;i<sizeof reserved_words/sizeof *reserved_words;i++)
+        if(word(p,t,reserved_words[i])) fail_at(p,t,-40);
+}
+
 static int shape_id(Program *p,Token name) {
     for(int i=0;i<p->shapes_used;i++) if(same(p,p->shapes[i].name,name)) return i+1;
     return 0;
@@ -100,10 +109,38 @@ static int field_index(Program *p,Shape *s,Token t) {
     for(int i=0;i<s->count;i++) if(same(p,s->fields[i],t)) return i;
     return -1;
 }
+#ifdef REBUILT_FRONTEND
+// The linked Atto scanner owns all tokenization in rebuilt program modes.
+// Validate its packet before using an offset, including on diagnostic paths.
+extern int64_t atto_scan_next__si_i(const unsigned char *,int64_t,int64_t);
+static void advance(Program *p) {
+    size_t cursor=p->cursor, limit=p->src.length;
+    Token invalid={0,cursor,cursor};
+    if(cursor>limit || limit>LIMIT) fail_at(p,invalid,-43);
+    int64_t raw=atto_scan_next__si_i(p->src.bytes,(int64_t)limit,(int64_t)cursor);
+    uint64_t packet=raw<0 ? 0-(uint64_t)raw : (uint64_t)raw;
+    uint64_t bounds=packet/256;
+    if(bounds/65537>limit) fail_at(p,invalid,-43);
+    Token t={(int)(packet%256),(size_t)(bounds/65537),(size_t)(bounds%65537)};
+    if(!t.kind || t.start<cursor || t.end<t.start || t.end>limit) fail_at(p,invalid,-43);
+    if(raw<0) fail_at(p,t,-t.kind);
+    if(t.kind==3 ? t.start!=limit : t.start==t.end) fail_at(p,invalid,-43);
+    p->cursor=t.end;
+    p->tok=t;
+}
+#else
 static void advance(Program *p) {
     Token t=next_token(p->src,&p->cursor,1);
     while(t.kind=='/' && p->cursor<p->src.length && p->src.bytes[p->cursor]=='/') {
-        while(p->cursor<p->src.length && p->src.bytes[p->cursor]!='\n') p->cursor++;
+        int state=0;
+        while(p->cursor<p->src.length) {
+            size_t pos=p->cursor++;
+            int b=p->src.bytes[pos];
+            state=(int)seed_comment_step(state,b);
+            if(state<0) fail_at(p,(Token){0,pos,pos+1},-1);
+            if(b=='\n') break;
+        }
+        if(state) fail_at(p,(Token){0,p->cursor,p->cursor},-1);
         t=next_token(p->src,&p->cursor,1);
     }
     if(t.kind<0) fail_at(p,t,t.kind);
@@ -119,6 +156,7 @@ static void advance(Program *p) {
     }
     p->tok=t;
 }
+#endif
 static Token take(Program *p,int k) {
     Token t=p->tok;
     if(t.kind!=k) fail_at(p,t,-40);
@@ -145,6 +183,7 @@ static void import_unit(Program *p) {
     if(!word(p,p->tok,"module")) fail_at(p,p->tok,-62);
     advance(p);
     Token alias=take(p,1);
+    check_name(p,alias,0);
     if(module_alias(p,alias)) fail_at(p,alias,-51);
     if(!word(p,p->tok,"from")) fail_at(p,p->tok,-62);
     const unsigned char *s=p->src.bytes;
@@ -189,6 +228,7 @@ static Token path_member(Program *p,int *dots) {
         ++*dots;
         advance(p);
         member=p->tok;
+        if(member.kind==DO_K) member.kind=1;
         if(member.kind!=1) break;
         advance(p);
     }
@@ -199,13 +239,14 @@ static Token path_member(Program *p,int *dots) {
 }
 // Find the module named by the path that starts at one offset and ends before
 // its member. Module ids follow the core units. Zero means no such module.
-static int find_module(Program *p,size_t at,Token member) {
+static int find_module(Program *p,size_t at,Token member,Token *head) {
     Token parts[PARTS];
     int count=0;
     size_t cursor=p->cursor;
     Token saved=p->tok;
     p->cursor=at;
     advance(p);
+    *head=p->tok;
     while(p->tok.start!=member.start && count<PARTS) {
         parts[count++]=take(p,1);
         take(p,'.');
@@ -240,6 +281,7 @@ static int lookup(Program *p,Function *f,Token t) {
     return -1;
 }
 static void bind_slot(Program *p,Function *f,Token t,int init,int mode) {
+    check_name(p,t,0);
     if(f->count>=SLOTS || f->count-f->extra>=BINDINGS) fail_at(p,t,-50);
     if(init<0 && lookup(p,f,t)>=0) fail_at(p,t,-51);
     f->mode[f->count]=mode;
@@ -376,7 +418,7 @@ static int expression(Program *p,Function *f,int min,int depth) {
             lhs=expression(p,f,30,depth+1);
             lhs=node(p,(Expr){.op=t.kind=='-'?NEGATE:POSITIVE,.at=t,.left=lhs});
         }
-    } else if(t.kind==1) {
+    } else if(t.kind==1 || t.kind==DO_K) {
         advance(p);
         int slot=lookup(p,f,t);
         int module=p->module;
@@ -487,6 +529,7 @@ static void shape_declaration(Program *p) {
     if(!word(p,p->tok,"struct")) fail_at(p,p->tok,-40);
     advance(p);
     Token tag=take(p,1);
+    check_name(p,tag,0);
     if(shape_id(p,tag) || word(p,tag,"Array")) fail_at(p,tag,-51);
     if(p->shapes_used==BINDINGS) fail_at(p,tag,-50);
     Shape *s=&p->shapes[p->shapes_used++];
@@ -496,6 +539,7 @@ static void shape_declaration(Program *p) {
         if(s->count==BINDINGS) fail_at(p,p->tok,-50);
         Type type=scalar_type(p);
         Token key=take(p,1);
+        check_name(p,key,0);
         if(field_index(p,s,key)>=0) fail_at(p,key,-51);
         s->types[s->count]=type;
         s->fields[s->count++]=key;
@@ -711,9 +755,10 @@ static void declaration(Program *p) {
     f->module=p->module;
     f->exported=visible;
     f->name=p->tok;
+    check_name(p,f->name,1);
     if(reduction(p,f->name)) fail_at(p,f->name,-51);
     if(p->tok.kind==130 && visible && !p->module) p->entry=p->nf;
-    else if(p->tok.kind!=1) fail_at(p,p->tok,-40);
+    else if(p->tok.kind!=1 && p->tok.kind!=DO_K) fail_at(p,p->tok,-40);
     for(int i=0;i<p->nf;i++) if(p->fn[i].module==p->module && same(p,f->name,p->fn[i].name)) fail_at(p,f->name,-51);
     p->nf++;
     advance(p);
@@ -774,10 +819,9 @@ static void resolve_calls(Program *p) {
             if(e->op!=CALL) continue;
             int module=(int)e->value;
             if(e->value<0) {
-                size_t at=(size_t)(-e->value-1), cursor=at;
-                module=find_module(p,at,e->at);
+                Token head;
+                module=find_module(p,(size_t)(-e->value-1),e->at,&head);
                 if(!module) fail_at(p,e->at,-53);
-                Token head=next_token(p->src,&cursor,1);
                 for(int k=0;k<f->count;k++) if(same(p,head,f->names[k])) fail_at(p,head,-67);
             }
             int j=member(p,module,e->at);
@@ -791,18 +835,6 @@ static void resolve_calls(Program *p) {
         }
     }
 }
-// The keyword table of atto-spec chapter 16. None of them names a module.
-static const char *const module_keywords[]={
-    "abstract","actor","arr","as","async","await","block","break","catch","cb","class","conforms",
-    "const","continue","contract","cpu","def","default","defer","define","do","done","elif","else",
-    "elseif","end","eq","extends","false","fi","finally","fnc","for","from","generator","gpu","if",
-    "ifnot","impl","implements","import","interface","is","isoactor","let","loop","match",
-    "matches","module","mut","namespace","nb","neq","new","nlex","null","obj","of","over","panic",
-    "private","pub","quantum","raise","readch","recover","return","routine","rt","select","self",
-    "shared","spawn","static","struct","super","suspends","switch","then","throw","trait","trap",
-    "true","try","type","typeof","types","unless","untrusted","val","void","while","writech",
-    "yield"
-};
 // define [pub] module foo.bar as ... end, or the same with braces.
 static void module_declaration(Program *p) {
     if(p->tok.kind==128) advance(p);
@@ -813,8 +845,7 @@ static void module_declaration(Program *p) {
     Token name=p->tok;
     for(;;) {
         if(m->count==PARTS) fail_at(p,name,-50);
-        for(size_t i=0;i<sizeof module_keywords/sizeof *module_keywords;i++)
-            if(word(p,p->tok,module_keywords[i])) fail_at(p,p->tok,-40);
+        check_name(p,p->tok,0);
         m->parts[m->count++]=take(p,1);
         if(p->tok.kind!='.') break;
         advance(p);
@@ -1072,11 +1103,31 @@ enum EmitEvent {
     BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY, CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE,
     CMP_GE, IF_START, IF_ELSE, IF_JOIN, LOOP_BEGIN, LOOP_CHECK, LOOP_END, CELL, READ_CELL, WRITE_CELL,
     EXIT_LOOP, REPEAT_LOOP, STMT_JOIN, RETURN_EARLY, CLOSE_DEAD, DIVIDE, REMAIN, ARRAY, ALIAS, ADDRESS, FOLD_AND, FOLD_OR, FOLD_XOR,
-    DATA_START, DATA_BYTE, DATA_END, VIEW_ARG, DATA_ARG, VIEW_LENGTH, VIEW_READ, SHIFT_SIGNED, REGION_ABI, REGION_SLOT, REGION_BEGIN, REGION_END
+    DATA_START, DATA_BYTE, DATA_END, VIEW_ARG, DATA_ARG, VIEW_LENGTH, VIEW_READ, SHIFT_SIGNED, REGION_ABI, REGION_SLOT, REGION_BEGIN, REGION_END,
+    EXPORT_START, EXPORT_TYPE, EXPORT_ARG, EXPORT_CHECK, EXPORT_CALL, EXPORT_END
 };
 
 static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
     if(seed_emit_llvm(op,a,b,c)!=0) fail_at(p,p->tok,-56);
+}
+
+// Only checked top-level functions cross this boundary. Names come from
+// actual declaration tokens, never comments, import paths or source order.
+static void export_function(Program *p,int id) {
+    const Function *f=&p->fn[id];
+    Token name=f->name;
+    emit(p,EXPORT_START,0,0,0);
+    if(emit_identifier(p->src.bytes+name.start,name.end-name.start)) fail_at(p,name,-56);
+    for(int j=0;j<f->arity;j++) emit(p,EXPORT_TYPE,f->types[j],0,0);
+    emit(p,EXPORT_TYPE,f->returns,1,0);
+    for(int j=0;j<f->arity;j++) emit(p,EXPORT_ARG,j,f->types[j],0);
+    emit(p,EXPORT_CHECK,0,0,0);
+    for(int j=0;j<f->arity;j++) {
+        if(f->types[j]!=I64) emit(p,EXPORT_CHECK,j,f->types[j],0);
+    }
+    emit(p,EXPORT_CALL,id,0,0);
+    for(int j=0;j<f->arity;j++) emit(p,f->types[j]==BYTES?VIEW_ARG:ARGUMENT,j,j,0);
+    emit(p,EXPORT_END,0,0,0);
 }
 
 // Each function owns one contiguous postorder slice, ending at its
@@ -1189,11 +1240,14 @@ static void lower_module(Program *p) {
         }
         emit(p,p->nodes[f->result].op==DEAD_END?CLOSE_DEAD:RETURN_VALUE,ref[f->result],0,0);
     }
-    emit(p,ENTRY,p->entry,0,0);
+    if(p->entry>=0) emit(p,ENTRY,p->entry,0,0);
+    else for(int id=0;id<p->nf;id++) {
+        if(!p->fn[id].module && p->fn[id].exported) export_function(p,id);
+    }
     if(publish_module()!=0) fail_at(p,p->tok,-56);
 }
 
-static int program(Source src,int sleb,int hosted,int provider,int trace) {
+static int program(Source src,Output mode,int hosted,int provider) {
     static Program arena;
     Program *p=&arena;
     static unsigned char combined[LIMIT];
@@ -1211,7 +1265,12 @@ static int program(Source src,int sleb,int hosted,int provider,int trace) {
         else if(p->nf) fail_at(p,first,-40);
         else shape_declaration(p);
     }
-    if(p->entry<0) fail_at(p,p->tok,-40);
+    if(mode==LIBRARY) {
+        if(p->entry>=0) fail_at(p,p->fn[p->entry].name,-40);
+        int exported=0;
+        for(int i=0;i<p->nf;i++) exported|=!p->fn[i].module && p->fn[i].exported;
+        if(!exported) fail_at(p,p->tok,-40);
+    } else if(p->entry<0) fail_at(p,p->tok,-40);
     for(int i=1;i<REGION_MODULE;i++) if(p->aliases[i].kind) {
         p->module=i;
         p->cursor=p->src.length;
@@ -1223,10 +1282,16 @@ static int program(Source src,int sleb,int hosted,int provider,int trace) {
     }
     resolve_calls(p);
     check_types(p);
-    if(trace) p->trace=trace_start(p);
+    // Compile-only modes retain static checks on every body. A guest trap
+    // belongs to execution, including when the entry function is recursive.
+    if(mode==LIBRARY || mode==COMPILE) {
+        lower_module(p);
+        return fflush(stdout)==0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    if(mode==TRACE) p->trace=trace_start(p);
     int64_t value=invoke(p,p->entry,NULL);
-    if(trace) return trace_write(p,p->trace);
-    if(sleb) {
+    if(mode==TRACE) return trace_write(p,p->trace);
+    if(mode==SLEB) {
         unsigned char bytes[10];
         size_t len=0;
         for(;;) {

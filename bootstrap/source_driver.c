@@ -3,13 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-extern int64_t seed_lex_step(int64_t,int64_t,int64_t,int64_t);
-extern int64_t seed_program_step(int64_t,int64_t,int64_t,int64_t);
-extern int64_t seed_program_word(int64_t);
-extern int64_t seed_unit_word(int64_t);
-extern int64_t seed_unit_step(int64_t,int64_t);
-extern int64_t seed_prec_feed(int64_t,int64_t,int64_t);
-extern int64_t seed_prec_finish(int64_t);
+#include "seed_api.h"
 
 enum { LIMIT = 65536 };
 typedef struct { const unsigned char *bytes; size_t length; } Source;
@@ -92,7 +86,14 @@ int main(int argc, char **argv) {
     size_t n = fread(bytes,1,sizeof bytes,stdin);
     if (ferror(stdin)) return reject((Diagnostic){-45,n,n});
     if (n > LIMIT) return reject((Diagnostic){-21,LIMIT,LIMIT+1});
-    if(argc>=2 && (!strcmp(argv[1],"--program") || !strcmp(argv[1],"--sleb") || !strcmp(argv[1],"--scalar-ir"))) {
+    if(argc>=2) {
+        Output mode;
+        if(!strcmp(argv[1],"--program")) mode=PROGRAM;
+        else if(!strcmp(argv[1],"--compile")) mode=COMPILE;
+        else if(!strcmp(argv[1],"--library")) mode=LIBRARY;
+        else if(!strcmp(argv[1],"--sleb")) mode=SLEB;
+        else if(!strcmp(argv[1],"--scalar-ir")) mode=TRACE;
+        else return EXIT_FAILURE;
         enum { DEFAULT, CORE_ONLY, ALLOC_ONLY, HOSTED } profile=DEFAULT;
         int provider=0;
         for(int i=2;i<argc;i++) {
@@ -105,9 +106,7 @@ int main(int argc, char **argv) {
         // With no profile flag, preserve freestanding provider-based admission.
         // An explicit core boundary cannot be widened by a provider flag.
         if(profile==ALLOC_ONLY && !provider) return reject((Diagnostic){-63,0,0});
-        return program((Source){bytes,n},!strcmp(argv[1],"--sleb"),profile==HOSTED,
-                       provider && profile!=CORE_ONLY,!strcmp(argv[1],"--scalar-ir"));
+        return program((Source){bytes,n},mode,profile==HOSTED,provider && profile!=CORE_ONLY);
     }
-    if (argc!=1) return EXIT_FAILURE;
     return compile((Source){bytes,n});
 }

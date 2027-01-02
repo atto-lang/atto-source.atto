@@ -1,5 +1,5 @@
 // The adapter walks the typed arena in definition order. Only integer
-// operands cross this boundary. No source spelling enters the IR.
+// operands cross this boundary. Only validated export names enter the IR.
 // Neither LLVM sdiv nor srem may execute on the signed overflow pair.
 fnc ir_checked_division(): int {
     stdio.println("define internal i64 @divrem(i64 %a, i64 %b, i1 %rem) {");
@@ -685,6 +685,126 @@ fnc ir_region_end(int left, int right, int dest): int {
     return 0;
 }
 
+// The adapter supplies only a validated ASCII identifier. The suffix
+// encodes argument types, a separator, and the declared result type.
+fnc ir_export_start(): int {
+    stdio.print("define i64 @atto_");
+    return 0;
+}
+
+fnc ir_export_type(int kind, int result): int {
+    if result eq 1 then
+        stdio.print("_");
+    fi
+    if kind eq 1 then
+        stdio.print("i");
+    fi
+    if kind eq 2 then
+        stdio.print("b");
+    fi
+    if kind eq 3 then
+        stdio.print("s");
+    fi
+    if result eq 1 then
+        stdio.print("(");
+    fi
+    return 0;
+}
+
+fnc ir_export_arg(int id, int kind): int {
+    if id neq 0 then
+        stdio.print(", ");
+    fi
+    if kind eq 3 then
+        stdio.print("ptr %buf");
+        stdio.print(id);
+        stdio.print(", i64 %len");
+    else
+        stdio.print("i64 %v");
+    fi
+    stdio.print(id);
+    return 0;
+}
+
+fnc ir_export_guard(int id): int {
+    stdio.print("  br i1 %bad");
+    stdio.print(id);
+    stdio.print(", label %reject");
+    stdio.print(id);
+    stdio.print(", label %accept");
+    stdio.println(id);
+    stdio.print("reject");
+    stdio.print(id);
+    stdio.println(":");
+    stdio.println("  call void @llvm.trap()");
+    stdio.println("  unreachable");
+    stdio.print("accept");
+    stdio.print(id);
+    stdio.println(":");
+    return 0;
+}
+
+fnc ir_export_view(int id): int {
+    stdio.print("  %negative");
+    stdio.print(id);
+    stdio.print(" = icmp slt i64 %len");
+    stdio.print(id);
+    stdio.println(", 0");
+    stdio.print("  %nonnull_required");
+    stdio.print(id);
+    stdio.print(" = icmp ne i64 %len");
+    stdio.print(id);
+    stdio.println(", 0");
+    stdio.print("  %null");
+    stdio.print(id);
+    stdio.print(" = icmp eq ptr %buf");
+    stdio.print(id);
+    stdio.println(", null");
+    stdio.print("  %missing");
+    stdio.print(id);
+    stdio.print(" = and i1 %null");
+    stdio.print(id);
+    stdio.print(", %nonnull_required");
+    stdio.println(id);
+    stdio.print("  %bad");
+    stdio.print(id);
+    stdio.print(" = or i1 %missing");
+    stdio.print(id);
+    stdio.print(", %negative");
+    stdio.println(id);
+    return ir_export_guard(id);
+}
+
+// Check canonical bool and view representation before any guest access.
+// Storage validity and lifetime are obligations of the native caller.
+fnc ir_export_check(int id, int kind): int {
+    if kind eq 0 then
+        stdio.println(") {");
+        return 0;
+    fi
+    if kind eq 3 then return ir_export_view(id); fi
+    stdio.print("  %bad");
+    stdio.print(id);
+    stdio.print(" = icmp ugt i64 %v");
+    stdio.print(id);
+    stdio.println(", 1");
+    return ir_export_guard(id);
+}
+
+fnc ir_export_call(int id): int {
+    stdio.print("  %r = call i64 @f");
+    stdio.print(id);
+    stdio.print("(i64 0");
+    return 0;
+}
+
+fnc ir_export_end(): int {
+    stdio.println(")");
+    stdio.println("  ret i64 %r");
+    stdio.println("}");
+    return 0;
+}
+
 // See enum EmitEvent in bootstrap/program.h.
 pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 0 then return ir_prelude(); fi
@@ -725,6 +845,12 @@ pub fnc seed_emit_llvm(int op, int a, int b, int c): int {
     if op eq 49 then return ir_region_slot(a, b); fi
     if op eq 50 then return ir_region_begin(a, b, c); fi
     if op eq 51 then return ir_region_end(a, b, c); fi
+    if op eq 52 then return ir_export_start(); fi
+    if op eq 53 then return ir_export_type(a, b); fi
+    if op eq 54 then return ir_export_arg(a, b); fi
+    if op eq 55 then return ir_export_check(a, b); fi
+    if op eq 56 then return ir_export_call(a); fi
+    if op eq 57 then return ir_export_end(); fi
     if op eq 47 then return ir_shift(a, b, c); fi
     if op eq 46 then return ir_read_byte(a, b, c); fi
     if op eq 40 then return ir_data(op, a, b); fi

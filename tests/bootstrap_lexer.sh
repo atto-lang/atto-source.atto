@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host projection of the restricted integer subset. No Atto compiler is run.
-set -eu
+set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -10,11 +10,8 @@ sed -E 's@//.*@@; s/^pub //; s/^fnc ([a-z_]+)\((.*)\): int/int64_t \1(\2)/; s/\b
 "$tmp/test"
 
 # Exercise the extended grammar on every host CI run.
-# Extract the same scalar source prefix used by the native suite.
-{
-  sed '/^\/\/ Compiler-internal proof decision/,$d' src/scalar_codegen.atto
-  cat src/bootstrap_precedence.atto src/bootstrap_unit.atto src/bootstrap_program.atto
-} | sed -E 's@//.*@@; s/^pub //; s/^fnc ([a-z_0-9]+)\((.*)\): int/int64_t \1(\2)/; s/\bint\b/int64_t/g; s/val ([a-z_]+): int64_t/const int64_t \1/g; s/if (.*) then/if (\1) {/; s/ eq / == /g; s/ neq / != /g; s/ ashr / >> /g; s/\bfi\b/}/g; s/Integer\.rem\(([^,]+), ([0-9]+)\)/((\1) % \2)/g' > "$tmp/precedence.h"
+node bootstrap/frontend.mjs "$tmp"
+cat src/bootstrap_unit.atto src/bootstrap_program.atto src/bootstrap_precedence.atto | sed -E 's@//.*@@; s/^pub //; s/^fnc ([a-z_0-9]+)\((.*)\): int/int64_t \1(\2)/; s/\bint\b/int64_t/g; s/val ([a-z_]+): int64_t/const int64_t \1/g; s/if (.*) then/if (\1) {/; s/ eq / == /g; s/ neq / != /g; s/ ashr / >> /g; s/\bfi\b/}/g; s/Integer\.rem\(([^,]+), ([0-9]+)\)/((\1) % \2)/g' > "$tmp/precedence.h"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$tmp" tests/bootstrap_precedence.c -o "$tmp/precedence"
 "$tmp/precedence"
 

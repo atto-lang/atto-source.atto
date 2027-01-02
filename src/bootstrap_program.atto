@@ -172,3 +172,44 @@ pub fnc seed_decimal_step(int acc, int digit, int negative): int {
     fi
     return acc * 10 - digit;
 }
+
+// UTF-8 inside line comments. Zero is a code point boundary. States 1..3
+// count remaining continuation bytes. States 4..7 narrow the first one
+// after E0, ED, F0 and F4 to exclude overlongs, surrogates and > U+10FFFF.
+pub fnc seed_comment_step(int state, int b): int {
+    if b < 1 then return -1; fi
+    if b > 255 then return -1; fi
+    if state eq 0 then
+        if b < 128 then return 0; fi
+        if b < 194 then return -1; fi
+        if b < 224 then return 1; fi
+        if b eq 224 then return 4; fi
+        if b eq 237 then return 5; fi
+        if b < 240 then return 2; fi
+        if b eq 240 then return 6; fi
+        if b < 244 then return 3; fi
+        if b eq 244 then return 7; fi
+        return -1;
+    fi
+    if b < 128 then return -1; fi
+    if b > 191 then return -1; fi
+    if state < 1 then return -1; fi
+    if state < 4 then return state - 1; fi
+    if state eq 4 then
+        if b < 160 then return -1; fi
+        return 1;
+    fi
+    if state eq 5 then
+        if b > 159 then return -1; fi
+        return 1;
+    fi
+    if state eq 6 then
+        if b < 144 then return -1; fi
+        return 2;
+    fi
+    if state eq 7 then
+        if b > 143 then return -1; fi
+        return 2;
+    fi
+    return -1;
+}

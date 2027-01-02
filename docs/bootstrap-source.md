@@ -20,7 +20,7 @@ link only when the driver succeeds.
 echo "$?"  # 42
 ```
 
-The accepted syntax is a single public, parameterless main returning an int.
+With no flags the accepted syntax is a single public, parameterless main returning an int.
 Its return expression follows the [decimal subset](bootstrap-precedence.md).
 The emitted OS entry returns i32. POSIX reports the low byte of signed results.
 
@@ -40,7 +40,11 @@ parser. The caller must discard output on any write or process failure.
 Atto implements lexical decisions, keyword recognition, unit acceptance and
 checked expression evaluation. The temporary C adapter owns the byte buffer,
 cursor, token records, diagnostics and LLVM wrapper. It converts the verified
-single-byte i64.const fragment to a constant return. The build joins a fixed
-set of source files and extracts the scalar prefix. No external program is
+single-byte i64.const fragment to a constant return. The build consumes complete
+frontend files from `bootstrap/frontend.mjs`. No external program is
 embedded into the driver. This profile has no general type checker or AST
 and cannot rebuild the compiler.
+
+The [program and library modes](bootstrap-program.md#compile-only-and-library-modes)
+use the wider typed grammar. In rebuilt drivers the Atto scanner owns token
+spans and lookahead for these modes. The no-flag fragment path is unchanged.
