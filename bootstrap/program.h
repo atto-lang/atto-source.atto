@@ -20,16 +20,25 @@ extern int64_t seed_sleb_group(int64_t);
 extern int64_t seed_sleb_tail(int64_t);
 
 enum { FUNCTIONS=64, BINDINGS=64, MAX_ARRAY=64, EXTRA_CELLS=384,
-       SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, CORE=sizeof(core_units)/sizeof(core_units[0])-1, MODULES=64, PARTS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
-typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE, BYTE_LITERAL, BYTE_LENGTH, BYTE_READ, BYTE_REF, ASHR } Op;
-typedef enum { INFER, I64, BOOL, BYTES } Type;
+       SLOTS=BINDINGS+EXTRA_CELLS, ARGS=8, CORE=sizeof(core_names)/sizeof(core_names[0])-1, MODULES=64, PARTS=8, NODES=8192, DEPTH=96, WORK=100000, BLOCKS=32 };
+typedef enum { LITERAL, NAME, NEGATE, ADD, SUB, MUL, QUOTIENT, REMAINDER, CALL, POSITIVE, COMPARE, BRANCH, ALTERNATE, CHOOSE, LOOP_HEAD, LOOP_TEST, LOOP_RESULT, INIT, WRITE, STMT_IF, STMT_ELSE, END_IF, STOP, AGAIN, EARLY, DEAD_END, ELEMENT, PUT, REDUCE, BYTE_LITERAL, BYTE_LENGTH, BYTE_READ, BYTE_REF, ASHR, REGION_OP } Op;
+typedef enum { INFER, I64, BOOL, BYTES, REGION, BUFFER, SHARED_VIEW, EXCLUSIVE_VIEW } Type;
+// Region instructions have up to two signed scalar inputs, one descriptor
+// slot and (for a view) one destination descriptor. No guest pointers.
+enum RegionAction { MAKE=1, RESIZE, SIZE, PEEK, POKE, READ_BYTE, WRITE_BYTE, SLICE };
+enum { REGION_CAP=4096 };
+typedef struct { int64_t length, start; } Descriptor;
+typedef struct {
+    unsigned char bytes[REGION_CAP];
+    Descriptor descriptors[SLOTS];
+} RegionFrame;
 enum { BOOL_TYPE=139, TRUE_K, FALSE_K, IF_K, THEN_K, ELSE_K, FI_K,
        IFNOT_K, EQ_K, NE_K, LE_K, GE_K, UNLESS_K, WHILE_K, BREAK_K, CONTINUE_K, DO_K, AND_K, OR_K, XOR_K, ASHR_K };
 typedef struct {
     Op op;
     Type type;
     Token at;
-    int left, right, slot, argc, args[ARGS];
+    int left, right, slot, statement, argc, args[ARGS];
     int64_t value;
 } Expr;
 typedef struct {
@@ -37,7 +46,7 @@ typedef struct {
     Token name, names[SLOTS];
     int arity, count, extra, init[SLOTS], mode[SLOTS], result;
     Type types[SLOTS], returns;
-    int shape[SLOTS];
+    int shape[SLOTS], owner[SLOTS], writable[SLOTS], has_arena;
     int first, hidden[SLOTS], length[SLOTS], offset[SLOTS];
 } Function;
 typedef struct {
@@ -66,6 +75,8 @@ typedef struct {
     int shapes_used;
     Function fn[FUNCTIONS];
     Expr nodes[NODES];
+    RegionFrame *frame;
+    int regions;
     jmp_buf escape;
 } Program;
 
@@ -159,6 +170,7 @@ static void import_unit(Program *p) {
     if(!strncmp(key,"std/",4) && !p->hosted) fail_at(p,path,-64);
     int id=0;
     for(int k=1;k<=CORE;k++) if(!strcmp(key,core_names[k])) id=k;
+    if(id==BUFFER_MODULE && !p->provider) fail_at(p,path,-63);
     if(!id) fail_at(p,path,!strncmp(key,"std/",4)?-65:-62);
     if(p->aliases[id].kind) fail_at(p,alias,-51);
     p->aliases[id]=alias;
@@ -244,6 +256,8 @@ static int literal(Program *p,int negative) {
     return node(p,(Expr){.op=LITERAL,.at=t,.value=v});
 }
 static int expression(Program *,Function *,int,int);
+#include "regions.h"
+
 static int reduction(Program *p,Token t) {
     const unsigned char *name=p->src.bytes+t.start;
     if(t.end-t.start==2 && !memcmp(name,"Or",2)) return OR_K;
@@ -366,6 +380,10 @@ static int expression(Program *p,Function *f,int min,int depth) {
         int slot=lookup(p,f,t);
         int module=p->module;
         int64_t path=0;
+        if(slot>=0 && f->types[slot]>=REGION) {
+            lhs=region_member(p,f,slot,depth,0);
+            goto infix;
+        }
         if(p->tok.kind=='.') {
             Token dot=p->tok;
             size_t cursor=p->cursor;
@@ -441,6 +459,7 @@ static int expression(Program *p,Function *f,int min,int depth) {
             } else lhs=node(p,(Expr){.op=NAME,.at=t,.slot=slot});
         }
     } else fail_at(p,t,-40);
+infix:
     for(;;) {
         t=p->tok;
         int power=(int)seed_infix_power(t.kind);
@@ -522,10 +541,11 @@ static void construct(Program *p,Function *f,int id,Token name,int mode) {
 static void local_statement(Program *p, Function *f) {
     int kw=p->tok.kind;
     advance(p);
-    int array=0, shape=0;
+    int array=0, shape=0, writable=kw==VAL;
     Type typed=kw==INT_TYPE ? I64 : kw==BOOL_TYPE ? BOOL : INFER;
     if(!typed && kw!=SET) {
         if(p->tok.kind==MUT) {
+            writable=1;
             Token mut=take(p,MUT);
             if(kw==VAL)
                 fprintf(stderr,"{\"warning\":\"redundant_mut\",\"start\":%zu,\"end\":%zu}\n",mut.start,mut.end);
@@ -548,7 +568,7 @@ static void local_statement(Program *p, Function *f) {
     int old=lookup(p,f,name);
     int mode=(int)seed_binding_mode(kw==BOOL_TYPE?INT_TYPE:kw,old<0 ? 0 : f->mode[old]);
     if(mode<0) fail_at(p,name,mode);
-    if(kw==SET && f->shape[old]) fail_at(p,name,-58);
+    if(kw==SET && (f->shape[old] || f->types[old]>=REGION)) fail_at(p,name,-58);
     if(kw==SET && (p->tok.kind=='[' || f->length[old])) {
         if(!f->length[old] || p->tok.kind!='[') fail_at(p,name,-58);
         advance(p);
@@ -563,6 +583,7 @@ static void local_statement(Program *p, Function *f) {
     // use their own grammar above and declarations still use '='.
     if(kw==SET && p->tok.kind!='<') fail_at(p,p->tok,-40);
     assignment(p,kw==SET);
+    if(!typed && !shape && kw!=SET && region_binding(p,f,name,mode,writable)) return;
     if(shape) {
         construct(p,f,shape,name,mode);
         return;
@@ -666,6 +687,11 @@ static int statements(Program *p,Function *f,int depth,int loop) {
             advance(p);
             take(p,';');
             node(p,(Expr){.op=t.kind==BREAK_K?STOP:AGAIN,.at=t,.slot=loop});
+        } else if(t.kind==1 && lookup(p,f,t)>=0 && f->types[lookup(p,f,t)]>=REGION) {
+            int slot=lookup(p,f,t);
+            advance(p);
+            region_member(p,f,slot,0,1);
+            take(p,';');
         } else if(t.kind==FIXED || t.kind==LET || t.kind==VAL ||
                   t.kind==BOOL_TYPE || t.kind=='@' || t.kind==INT_TYPE || t.kind==SET) {
             local_statement(p,f);
@@ -819,6 +845,10 @@ static void check_types(Program *p) {
                 Expr *e=&n[cursor];
                 int type=e->type;
                 switch(e->op) {
+                case REGION_OP:
+                    if((e->left>=0 && n[e->left].type!=I64) ||
+                       (e->right>=0 && n[e->right].type!=I64)) fail_at(p,e->at,-58);
+                    continue;
                 case BYTE_LITERAL: case BYTE_REF:
                     e->type=BYTES;
                     continue;
@@ -885,6 +915,11 @@ static int64_t evaluate(Program *p,int index,int64_t *slots,int depth) {
     if(depth>DEPTH || --p->fuel<0) fail_at(p,e->at,-50);
     if(e->op==LITERAL) return e->value;
     if(e->op==NAME) return slots[e->slot];
+    if(e->op==REGION_OP) {
+        int64_t a=e->left<0?0:evaluate(p,e->left,slots,depth+1);
+        int64_t b=e->right<0?0:evaluate(p,e->right,slots,depth+1);
+        return region_apply(p,e,a,b);
+    }
     if(e->op==BYTE_LENGTH) return (int64_t)p->views[e->slot].length;
     if(e->op==BYTE_READ) {
         int64_t at=evaluate(p,e->left,slots,depth+1);
@@ -968,6 +1003,8 @@ static int64_t invoke(Program *p,int id,int64_t *args) {
     // Count active calls independently of expression nesting. Main starts at zero.
     if(p->call_depth>seed_call_limit()) fail_at(p,f->name,-55);
     p->call_depth++;
+    RegionFrame frame, *parent=p->frame;
+    if(f->has_arena) p->frame=&frame;
     int64_t slots[SLOTS];
     for(int i=0;i<f->arity;i++) slots[i]=args[i];
     int counts[BLOCKS]={0};
@@ -976,6 +1013,9 @@ static int64_t invoke(Program *p,int id,int64_t *args) {
         const Expr *e=&p->nodes[pc];
         if(--p->fuel<0) fail_at(p,e->at,-50);
         switch(e->op) {
+        case REGION_OP:
+            if(e->statement) (void)evaluate(p,pc,slots,0);
+            break;
         case INIT: case WRITE:
             slots[e->slot]=evaluate(p,e->left,slots,0);
             break;
@@ -1008,6 +1048,7 @@ static int64_t invoke(Program *p,int id,int64_t *args) {
 finish:
     if(p->nodes[result].op==DEAD_END) fail_at(p,f->name,-40);
     int64_t v=evaluate(p,result,slots,0);
+    p->frame=parent;
     p->call_depth--;
     return v;
 }
@@ -1017,7 +1058,7 @@ enum EmitEvent {
     BEGIN_CALL, END_CALL, RETURN_VALUE, ENTRY, CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE,
     CMP_GE, IF_START, IF_ELSE, IF_JOIN, LOOP_BEGIN, LOOP_CHECK, LOOP_END, CELL, READ_CELL, WRITE_CELL,
     EXIT_LOOP, REPEAT_LOOP, STMT_JOIN, RETURN_EARLY, CLOSE_DEAD, DIVIDE, REMAIN, ARRAY, ALIAS, ADDRESS, FOLD_AND, FOLD_OR, FOLD_XOR,
-    DATA_START, DATA_BYTE, DATA_END, VIEW_ARG, DATA_ARG, VIEW_LENGTH, VIEW_READ, SHIFT_SIGNED
+    DATA_START, DATA_BYTE, DATA_END, VIEW_ARG, DATA_ARG, VIEW_LENGTH, VIEW_READ, SHIFT_SIGNED, REGION_ABI, REGION_SLOT, REGION_BEGIN, REGION_END
 };
 
 static void emit(Program *p,enum EmitEvent op,int64_t a,int64_t b,int64_t c) {
@@ -1031,6 +1072,7 @@ static void lower_module(Program *p) {
     static int ref[NODES];
     int cursor=0;
     emit(p,PRELUDE,0,0,0);
+    if(p->regions) emit(p,REGION_ABI,REGION_CAP,0,0);
     for(int i=0;i<p->used;i++) {
         const Expr *e=&p->nodes[i];
         if(e->op!=BYTE_LITERAL) continue;
@@ -1044,7 +1086,8 @@ static void lower_module(Program *p) {
         for(int j=0;j<f->arity;j++) emit(p,f->types[j]==BYTES?VIEW_ARG:ARGUMENT,j,j,0);
         emit(p,BODY,seed_call_limit(),0,0);
         for(int j=f->arity;j<f->count;j++) {
-            if(f->length[j]) emit(p,ARRAY,j,f->length[j],0);
+            if(f->types[j]>=REGION) emit(p,REGION_SLOT,j,f->types[j]<=BUFFER?REGION_CAP:0,0);
+            else if(f->length[j]) emit(p,ARRAY,j,f->length[j],0);
             else if(f->offset[j]) emit(p,ALIAS,j,j-f->offset[j],f->offset[j]);
             else if(f->mode[j]==2) emit(p,CELL,j,0,0);
         }
@@ -1052,6 +1095,11 @@ static void lower_module(Program *p) {
             const Expr *e=&p->nodes[cursor];
             int dst=ref[cursor]=ARGS+cursor;
             switch(e->op) {
+            case REGION_OP:
+                emit(p,REGION_BEGIN,dst,e->slot,e->value);
+                emit(p,REGION_END,e->left<0?-1:ref[e->left],e->right<0?-1:ref[e->right],
+                     e->value==SLICE?e->args[0]:-1);
+                break;
             case BYTE_LITERAL: case BYTE_REF: break;
             case BYTE_LENGTH: emit(p,VIEW_LENGTH,dst,e->slot,0); break;
             case BYTE_READ: emit(p,VIEW_READ,dst,e->slot,ref[e->left]); break;
@@ -1150,7 +1198,7 @@ static int program(Source src,int sleb,int hosted,int provider) {
         else shape_declaration(p);
     }
     if(p->entry<0) fail_at(p,p->tok,-40);
-    for(int i=1;i<=CORE;i++) if(p->aliases[i].kind) {
+    for(int i=1;i<REGION_MODULE;i++) if(p->aliases[i].kind) {
         p->module=i;
         p->cursor=p->src.length;
         if(core_sizes[i]>LIMIT-p->cursor) fail_at(p,p->aliases[i],-50);

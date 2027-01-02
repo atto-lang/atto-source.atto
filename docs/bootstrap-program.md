@@ -321,10 +321,52 @@ After --program or --sleb, --profile=core is the default and --profile=std
 selects the hosted admission boundary. The hosted profile admits
 `atto.std/stream_watermarks`. The explicit
 `--allocator-provider=bounded-arena` selection admits the pure lifecycle
-checks in `atto.alloc/arena_lifecycle` under either profile. This selection
-does not create a heap or implement allocation. Neither unit performs I/O.
-All other hosted and allocation units remain unavailable. Imports are
-checked even when unused.
+checks in `atto.alloc/arena_lifecycle` and a bounded byte arena under
+either profile. Import checks run even for unused units.
+
+### Byte storage in the bootstrap profile
+
+`--allocator-provider=bounded-arena` admits `alloc.byte_region`. The additional
+`--profile=std` admits `std.buffer`. Without an explicit provider neither may
+allocate. For example, under the bounded provider
+
+```atto
+import module bytes from alloc.byte_region;
+pub fnc main(): int {
+    val r=bytes.allocate_zeroed(8);
+    r.write_byte(7,42);
+    r.resize(9);
+    return r.byte_at(7)+r.byte_at(8);
+}
+```
+
+One owner declaration per function reserves a 4096-byte frame arena.
+Recursive calls use separate frames. Every executed initialization clears
+the logical range. Resizing preserves the prefix and zeros each new byte.
+The arena dies on return. No allocation occurs in a read, write or loan.
+The bootstrap admits inferred bindings only. `val` and `const mut` allow
+interior mutation and forbid rebinding. Use `let mut` for a mutable let.
+Owner replacement, escape, and a second allocation site are rejected.
+
+The bootstrap checks pinned sources and directly lowers the operations
+below. It does not yet compile general classes, dispatch interfaces or
+implement typed exceptions. Closed checks report -61 for bounds, -69 for
+allocation, -70 for conflicting loans and -71 for byte values. Emitted
+checked calls trap on invalid runtime inputs. Nonthrowing `byte_at` and
+`set_byte` return -1 and false respectively on invalid inputs.
+
+| Binding | Supported operations |
+| --- | --- |
+| `bytes.allocate_zeroed(n)`, `bytes.empty()` | length, byte_len, byte_at, set_byte, read_byte, write_byte, resize |
+| `buffer.ByteBuffer.allocate(n)` | length, byte_len, byte_at, set_byte, read_u8, write_u8 |
+| Proposed `b.view(start,end)`, `b.view_mut(start,end)` | Same byte operations as the buffer, writes only through an exclusive writable view |
+
+The last row exercises the proposed byte-buffer v1 half-open loans.
+Common-source has no view implementations yet. A shared loan excludes
+owner writes, an exclusive loan excludes all other access to the owner,
+and loans end at lexical scope exit. Neither kind can escape, be copied
+or be reborrowed in this subset. The program still needs both flags for
+a hosted buffer. The raw region remains freestanding.
 
 | Code | Meaning |
 | --- | --- |
