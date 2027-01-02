@@ -726,48 +726,7 @@ fnc ir_export_arg(int id, int kind): int {
     return 0;
 }
 
-// Check canonical bool and view representation before any guest access.
-// Storage validity and lifetime are obligations of the native caller.
-fnc ir_export_check(int id, int kind): int {
-    if kind eq 0 then
-        stdio.println(") {");
-        return 0;
-    fi
-    if kind eq 2 then
-        stdio.print("  %bad");
-        stdio.print(id);
-        stdio.print(" = icmp ugt i64 %v");
-        stdio.print(id);
-        stdio.println(", 1");
-    else
-        stdio.print("  %negative");
-        stdio.print(id);
-        stdio.print(" = icmp slt i64 %len");
-        stdio.print(id);
-        stdio.println(", 0");
-        stdio.print("  %nonnull_required");
-        stdio.print(id);
-        stdio.print(" = icmp ne i64 %len");
-        stdio.print(id);
-        stdio.println(", 0");
-        stdio.print("  %null");
-        stdio.print(id);
-        stdio.print(" = icmp eq ptr %buf");
-        stdio.print(id);
-        stdio.println(", null");
-        stdio.print("  %missing");
-        stdio.print(id);
-        stdio.print(" = and i1 %null");
-        stdio.print(id);
-        stdio.print(", %nonnull_required");
-        stdio.println(id);
-        stdio.print("  %bad");
-        stdio.print(id);
-        stdio.print(" = or i1 %missing");
-        stdio.print(id);
-        stdio.print(", %negative");
-        stdio.println(id);
-    fi
+fnc ir_export_guard(int id): int {
     stdio.print("  br i1 %bad");
     stdio.print(id);
     stdio.print(", label %reject");
@@ -783,6 +742,53 @@ fnc ir_export_check(int id, int kind): int {
     stdio.print(id);
     stdio.println(":");
     return 0;
+}
+
+fnc ir_export_view(int id): int {
+    stdio.print("  %negative");
+    stdio.print(id);
+    stdio.print(" = icmp slt i64 %len");
+    stdio.print(id);
+    stdio.println(", 0");
+    stdio.print("  %nonnull_required");
+    stdio.print(id);
+    stdio.print(" = icmp ne i64 %len");
+    stdio.print(id);
+    stdio.println(", 0");
+    stdio.print("  %null");
+    stdio.print(id);
+    stdio.print(" = icmp eq ptr %buf");
+    stdio.print(id);
+    stdio.println(", null");
+    stdio.print("  %missing");
+    stdio.print(id);
+    stdio.print(" = and i1 %null");
+    stdio.print(id);
+    stdio.print(", %nonnull_required");
+    stdio.println(id);
+    stdio.print("  %bad");
+    stdio.print(id);
+    stdio.print(" = or i1 %missing");
+    stdio.print(id);
+    stdio.print(", %negative");
+    stdio.println(id);
+    return ir_export_guard(id);
+}
+
+// Check canonical bool and view representation before any guest access.
+// Storage validity and lifetime are obligations of the native caller.
+fnc ir_export_check(int id, int kind): int {
+    if kind eq 0 then
+        stdio.println(") {");
+        return 0;
+    fi
+    if kind eq 3 then return ir_export_view(id); fi
+    stdio.print("  %bad");
+    stdio.print(id);
+    stdio.print(" = icmp ugt i64 %v");
+    stdio.print(id);
+    stdio.println(", 1");
+    return ir_export_guard(id);
 }
 
 fnc ir_export_call(int id): int {
