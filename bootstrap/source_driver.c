@@ -93,16 +93,20 @@ int main(int argc, char **argv) {
     if (ferror(stdin)) return reject((Diagnostic){-45,n,n});
     if (n > LIMIT) return reject((Diagnostic){-21,LIMIT,LIMIT+1});
     if(argc>=2 && (!strcmp(argv[1],"--program") || !strcmp(argv[1],"--sleb") || !strcmp(argv[1],"--scalar-ir"))) {
-        int hosted=0, provider=0, profile=0;
+        enum { DEFAULT, CORE_ONLY, ALLOC_ONLY, HOSTED } profile=DEFAULT;
+        int provider=0;
         for(int i=2;i<argc;i++) {
-            if(!profile && (!strcmp(argv[i],"--profile=std") || !strcmp(argv[i],"--profile=core"))) {
-                profile=1;
-                hosted=!strcmp(argv[i],"--profile=std");
-            } else if(!provider && !strcmp(argv[i],"--allocator-provider=bounded-arena")) {
-                provider=1;
-            } else return reject((Diagnostic){-62,0,0});
+            if(profile==DEFAULT && !strcmp(argv[i],"--profile=std")) profile=HOSTED;
+            else if(profile==DEFAULT && !strcmp(argv[i],"--profile=core")) profile=CORE_ONLY;
+            else if(profile==DEFAULT && !strcmp(argv[i],"--profile=alloc")) profile=ALLOC_ONLY;
+            else if(!provider && !strcmp(argv[i],"--allocator-provider=bounded-arena")) provider=1;
+            else return reject((Diagnostic){-62,0,0});
         }
-        return program((Source){bytes,n},!strcmp(argv[1],"--sleb"),hosted,provider,!strcmp(argv[1],"--scalar-ir"));
+        // With no profile flag, preserve freestanding provider-based admission.
+        // An explicit core boundary cannot be widened by a provider flag.
+        if(profile==ALLOC_ONLY && !provider) return reject((Diagnostic){-63,0,0});
+        return program((Source){bytes,n},!strcmp(argv[1],"--sleb"),profile==HOSTED,
+                       provider && profile!=CORE_ONLY,!strcmp(argv[1],"--scalar-ir"));
     }
     if (argc!=1) return EXIT_FAILURE;
     return compile((Source){bytes,n});
